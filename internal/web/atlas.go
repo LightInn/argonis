@@ -378,14 +378,18 @@ type correctifsData struct {
 	Later      []actionRow
 	LaterKinds []kindGroup
 	LaterN     int
-	Decided    []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
-	DecidedN   int         // gestes décidés (une ligne peut en réunir plusieurs)
-	Common     []string    // étapes répétées dans plusieurs gestes : dites une fois
-	Kinds      []kindCount
-	Kind       string
-	Before     int // failles distinctes sur les cibles touchées
-	After      int
-	Overview   store.Overview
+	// Prepare : les montées majeures et les changements de série sans urgence, à part. PrepareN : ses gestes.
+	Prepare      []actionRow
+	PrepareKinds []kindGroup
+	PrepareN     int
+	Decided      []actionRow // décidés (en cours, reportés, risque accepté) : repliés, à part
+	DecidedN     int         // gestes décidés (une ligne peut en réunir plusieurs)
+	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
+	Kinds        []kindCount
+	Kind         string
+	Before       int // failles distinctes sur les cibles touchées
+	After        int
+	Overview     store.Overview
 }
 
 type kindCount struct {
@@ -430,15 +434,16 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 // sur un genre : elle le montre en entier).
 func (d *correctifsData) arrange() {
 	p := d.rows(nil)
-	d.Now, d.Upkeep, d.Later, d.Decided = p.now, p.upkeep, p.later, p.decided
+	d.Now, d.Upkeep, d.Later, d.Prepare, d.Decided = p.now, p.upkeep, p.later, p.prepare, p.decided
 	base := func(part string) url.Values {
 		return url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "kind": {d.Kind}}
 	}
 	lazyRows(d.Now, base(partNow))
 	lazyRows(d.Upkeep, base(partUpkeep))
 	lazyRows(d.Later, base(partLater))
+	lazyRows(d.Prepare, base(partPrepare))
 	lazyRows(d.Decided, base(partDecided))
-	d.UpkeepN, d.LaterN = gestes(d.Upkeep), gestes(d.Later)
+	d.UpkeepN, d.LaterN, d.PrepareN = gestes(d.Upkeep), gestes(d.Later), gestes(d.Prepare)
 	if d.Kind != "" {
 		return
 	}
@@ -446,6 +451,8 @@ func (d *correctifsData) arrange() {
 		d.Upkeep, d.UpkeepKinds = foldKinds(d.Upkeep, 0)
 		lazyKinds(d.UpkeepKinds, base(partUpkeep))
 	}
+	d.Prepare, d.PrepareKinds = foldKinds(d.Prepare, upkeepShown)
+	lazyKinds(d.PrepareKinds, base(partPrepare))
 	d.Later, d.LaterKinds = foldKinds(d.Later, laterShown)
 	lazyKinds(d.LaterKinds, base(partLater))
 }
@@ -460,7 +467,7 @@ func gestes(rows []actionRow) int {
 }
 
 // actionParts : les parts de À faire.
-type actionParts struct{ now, upkeep, later, decided []actionRow }
+type actionParts struct{ now, upkeep, later, prepare, decided []actionRow }
 
 // part : les lignes d'une part, désignée comme dans l'adresse du détail d'une ligne.
 func (p actionParts) part(name string) []actionRow {
@@ -469,6 +476,8 @@ func (p actionParts) part(name string) []actionRow {
 		return p.upkeep
 	case partLater:
 		return p.later
+	case partPrepare:
+		return p.prepare
 	case partDecided:
 		return p.decided
 	}
@@ -482,7 +491,7 @@ func (p actionParts) part(name string) []actionRow {
 func (d *correctifsData) rows(keep func(*store.Action) bool) actionParts {
 	rest := d.sortActions()
 	d.Common = repeatedNotes(rest)
-	var n, u, l, dd []store.Action
+	var n, u, l, pr, dd []store.Action
 	for _, a := range rest {
 		if keep != nil && !keep(&a) {
 			continue
@@ -493,14 +502,16 @@ func (d *correctifsData) rows(keep func(*store.Action) bool) actionParts {
 			dd = append(dd, a)
 			d.DecidedN++
 		case a.Urgent:
-			n = append(n, a)
+			n = append(n, a) // une montée majeure y reste, avec sa mention : la faille presse
+		case a.ToPrepare():
+			pr = append(pr, a)
 		case upkeep(&a):
 			u = append(u, a)
 		default:
 			l = append(l, a)
 		}
 	}
-	return actionParts{actionRows(n), upkeepRows(u), actionRows(l), actionRows(dd)}
+	return actionParts{now: actionRows(n), upkeep: upkeepRows(u), later: actionRows(l), prepare: actionRows(pr), decided: actionRows(dd)}
 }
 
 // kindLabel : le nom d'un genre de gestes dans le filtre ; n gestes, dont checks à vérifier.

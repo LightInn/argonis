@@ -30,12 +30,15 @@ var (
 // Les clés JSON gardent le nom des champs : une demande en attente écrite par une version
 // précédente reste lisible.
 type OpenPRRequest struct {
-	Repo        string    `json:"Repo"`
-	File        string    `json:"File"`
-	Name        string    `json:"Name"`
-	Line        int       `json:"Line"`
-	Current     string    `json:"Current"`
-	Latest      string    `json:"Latest"`
+	Repo    string `json:"Repo"`
+	File    string `json:"File"`
+	Name    string `json:"Name"`
+	Line    int    `json:"Line"`
+	Current string `json:"Current"`
+	Latest  string `json:"Latest"`
+	// Beyond : la dernière version connue de la ligne quand la PR vise plus bas, dans la série en
+	// cours (vide : Latest est la dernière).
+	Beyond      string    `json:"Beyond,omitempty"`
 	ActionID    string    `json:"ActionID"`
 	ActionTitle string    `json:"ActionTitle"`
 	Vulns       []string  `json:"Vulns"`
@@ -96,7 +99,7 @@ func (s *Store) RequestOpenPR(ctx context.Context, actionID, repo, file string) 
 		return OpenPRRequest{}, ErrOpenPRNotOpenable
 	}
 	req := OpenPRRequest{
-		Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest,
+		Repo: d.Repo, File: d.File, Name: d.Name, Line: d.Line, Current: d.Current, Latest: d.Latest, Beyond: d.beyond,
 		ActionID: a.ID, ActionTitle: a.Title, Vulns: a.Vulns, Fixes: a.Fixes, Exploited: a.Exploited, Priority: a.Priority, At: time.Now().UTC(),
 	}
 	if pending, _ := s.Meta(ctx, MetaOpenPRRequest); pending != "" {
@@ -148,10 +151,12 @@ func (s *Store) OpenPRResultFor(ctx context.Context, repo, file, name string) (O
 	return r, true
 }
 
-// ReadyToMerge : une PR ouverte (ni brouillon ni conflit) dont le CI est vert : à fusionner maintenant.
+// ReadyToMerge : une PR ouverte (ni brouillon ni conflit) dont le CI est vert, qui corrige au moins
+// une faille qui vous concerne : à fusionner maintenant. Jamais une montée majeure ou vers une autre
+// série (ActionPR.Prepare), qui se prépare, ni un logiciel qui doit en attendre un autre.
 func (a *Action) ReadyToMerge() bool {
-	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
-		return d.PR != nil && d.PR.State == prOpen && d.PR.CI == "success"
+	return a.Relevant > 0 && !a.waits && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool {
+		return d.PR != nil && d.PR.State == prOpen && !d.PR.Prepare && d.PR.CI == "success"
 	})
 }
 

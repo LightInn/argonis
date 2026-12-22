@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -31,7 +32,8 @@ func infisicalEnv(t *testing.T, prs []store.RepoPR) *env {
 		ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical", Image: "infisical/infisical:v0.167.23",
 		Source: "image:inf", Project: "infisical", Deploy: flux,
 	}}, ""))
-	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
+	must(e.st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-1"}}))
+	must(e.st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-1"}})) // exploitée : elle concerne l'utilisateur, une PR qui la corrige est « prête »
 	must(e.st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}, []store.PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	must(e.st.ReplaceBumps(ctx, "infra", []store.Bump{{
 		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",

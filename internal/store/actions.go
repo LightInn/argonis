@@ -78,7 +78,11 @@ type Action struct {
 	Steps        []string // comment faire, dans l'ordre
 	// Notes : parmi les étapes, les remarques générales (pourquoi, à quoi s'attendre), les mêmes mot
 	// pour mot d'un geste à l'autre : une page qui en montre plusieurs peut les dire une fois.
-	Notes   []string
+	Notes []string
+	// Wait : les gestes à faire avant celui-ci (Elasticsearch avant Kibana, voir linkedStacks) ;
+	// waits : l'un d'eux n'est pas encore prêt.
+	Wait    []string
+	waits   bool
 	Command string // commande à lancer, s'il y en a une
 	// Verify : la commande qui vérifie après coup que le geste a pris (adresse d'écoute,
 	// version) ; vide quand il n'y en a pas de sûre.
@@ -268,6 +272,9 @@ type ActionDecl struct {
 	Name            string     // image, chart ou composant écrit à cette ligne
 	PR              *ActionPR  // la demande de fusion à faire ou à suivre (Renovate)
 	PRs             []ActionPR // toutes celles qui touchent cette ligne
+	// beyond : la dernière version connue quand elle est dans une autre série que Current (Latest est
+	// alors celle de la série, si elle est connue) ; vide sinon.
+	beyond string
 }
 
 // ActionPR : une demande de fusion qui modifie la ligne. State : open, draft, conflict, merged.
@@ -276,6 +283,10 @@ type ActionPR struct {
 	URL, Title, To string
 	State          string
 	CI             string // success, failure, pending ou ""
+	// Leap : l'ampleur de la montée (major, minor, patch ; "" : versions qui ne se comparent pas).
+	// Prepare : majeure, ou vers une autre série de l'image : à préparer, jamais « à fusionner ».
+	Leap    string
+	Prepare bool
 }
 
 // ActionTarget est une cible touchée par une action.
@@ -698,6 +709,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 // sortPlan range le plan (actionOrder), puis le passe aux tests qui le vérifient (planChecked).
 func sortPlan(p *ActionPlan) {
 	slices.SortFunc(p.Actions, actionOrder)
+	linkStacks(p.Actions)
 	if planChecked != nil {
 		planChecked(p)
 	}
@@ -1158,6 +1170,7 @@ func (a *Action) chartUpdate(f *Finding, bumps *bumpIndex) {
 		a.To = ""
 	}
 	a.setVersionCheck()
+	a.linkNotes(notesOf(Bump{}, ms))
 }
 
 // imageUpdate : logiciel tiers utilisé tel quel, qui se met à jour par une image plus récente.
@@ -1188,13 +1201,15 @@ func (a *Action) imageUpdate(f *Finding, bumps *bumpIndex) {
 		return
 	}
 	a.markOnLatest()
+	defer func() { a.linkNotes(notesOf(bumps.running[NormImage(img)], ms)) }()
 	// La vérification des versions a pu passer avant que l'image ne soit montée : sa
 	// « dernière version » est alors celle qui tourne déjà, voire plus ancienne.
 	if !newerVersion(a.To, a.From) {
 		a.To = ""
 	}
-	if len(a.Declared) == 0 { // une ligne de dépôt a sa propre montée (Renovate, bump apply)
-		a.stayInSeries(img, bumps.series["image|"+NormImage(img)+"|"+tag])
+	if !a.declaredAhead() {
+		a.stayInSeries(img, a.inSeries(bumps.series["image|"+NormImage(img)+"|"+tag]))
+		a.keepDeclared()
 	}
 	a.setVersionCheck()
 }
@@ -1561,7 +1576,7 @@ func (a *Action) addMerged(idx *bumpIndex, f *Finding, image, tag string) {
 	}) {
 		return
 	}
-	pr := actionPR(h.p, h.c)
+	pr := actionPR(h.p, h.c, ActImage)
 	a.Declared = append(a.Declared, ActionDecl{Repo: h.p.Scope, File: h.c.File, Current: h.c.Old, Latest: h.c.New, Name: image, PR: &pr, PRs: []ActionPR{pr}})
 }
 
@@ -1574,7 +1589,8 @@ func (idx *bumpIndex) declOf(b Bump) ActionDecl {
 	return d
 }
 
-func actionPR(p RepoPR, c PRChange) ActionPR {
+// actionPR : la PR p, pour la ligne qu'elle change (genre de la déclaration : image, helm).
+func actionPR(p RepoPR, c PRChange, kind string) ActionPR {
 	st := prOpen
 	switch {
 	case p.Merged:
@@ -1584,7 +1600,11 @@ func actionPR(p RepoPR, c PRChange) ActionPR {
 	case p.Conflict:
 		st = "conflict"
 	}
-	return ActionPR{Number: p.Number, URL: p.URL, Title: p.Title, To: c.New, State: st, CI: p.CI}
+	leap := leapOf(c.Old, c.New)
+	return ActionPR{
+		Number: p.Number, URL: p.URL, Title: p.Title, To: c.New, State: st, CI: p.CI,
+		Leap: leap, Prepare: leap == bump.Major || kind == ActImage && leavesSeries(c.Old, c.New),
+	}
 }
 
 // prsFor : les PR qui modifient exactement cette ligne (même fichier, ancienne valeur = version
@@ -1598,7 +1618,7 @@ func prsFor(b Bump, all []RepoPR) []ActionPR {
 		}
 		for _, c := range p.Changes {
 			if bump.Matches(bump.Change{File: c.File, Old: c.Old, New: c.New, Context: c.Context}, dep) {
-				out = append(out, actionPR(p, c))
+				out = append(out, actionPR(p, c, b.Kind))
 			}
 		}
 	}
@@ -1613,7 +1633,8 @@ func prsFor(b Bump, all []RepoPR) []ActionPR {
 	return out
 }
 
-// pickPR met en avant la plus petite PR qui atteint la dernière version, sinon la plus haute ;
+// pickPR met en avant la plus haute PR qui reste dans la série quand il y en a une (une majeure se
+// prépare à part, prSteps la cite), sinon la plus petite PR qui atteint la dernière version, sinon la plus haute ;
 // les PR fusionnées ne passent qu'à défaut d'une PR à fusionner.
 func pickPR(prs []ActionPR, latest string) *ActionPR {
 	var live []ActionPR
@@ -1624,6 +1645,9 @@ func pickPR(prs []ActionPR, latest string) *ActionPR {
 	}
 	if len(live) == 0 {
 		live = prs
+	}
+	if in := slices.DeleteFunc(slices.Clone(live), func(p ActionPR) bool { return p.Prepare }); len(in) > 0 {
+		live = in
 	}
 	if lv, ok := bump.ParseVersion(latest); ok {
 		for _, p := range live {

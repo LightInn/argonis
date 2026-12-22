@@ -160,7 +160,7 @@ func imageSteps(a *Action, x *actAcc) ([]string, string) {
 	}
 	if prPending(a) {
 		cmd = "" // fusionner la PR d'abord : l'outil de déploiement applique ensuite
-	} else if len(a.Declared) > 0 && cmd == "" && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
+	} else if len(a.Declared) > 0 && cmd == "" && !a.appliesBeyond() && slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.PR == nil }) {
 		cmd = "argonis bump apply " + a.Declared[0].Repo + " --pr"
 	}
 	steps = append(steps, noteUpTo)
@@ -170,6 +170,8 @@ func imageSteps(a *Action, x *actAcc) ([]string, string) {
 // versionStep : la version plus récente, ou ce qu'Argonis n'a pas pu vérifier.
 func versionStep(a *Action, chart bool) string {
 	switch {
+	case chart && a.ToPrepare():
+		return fmt.Sprintf("La dernière version du chart %s, %s (vous avez %s), est une montée majeure : lire ses notes de version et la préparer à part.", a.Package, a.To, verOr(a.From))
 	case chart && a.To != "":
 		return fmt.Sprintf("Le chart %s a une version plus récente : %s (vous avez %s). Il apporte les images à jour de l'éditeur.", a.Package, a.To, verOr(a.From))
 	case chart:
@@ -350,7 +352,10 @@ func declSteps(a *Action) []string {
 		}
 		out = append(out, prSteps(a, d)...)
 	}
-	if len(where) > 0 {
+	switch {
+	case len(where) > 0 && a.appliesBeyond():
+		out = append(out, "Écrit dans vos dépôts : "+strings.Join(where, " ; ")+". C'est là que la version se change ; l'outil de déploiement fait le reste. « argonis bump apply » n'est pas proposé ici : il écrirait la dernière version, toutes séries confondues.")
+	case len(where) > 0:
 		out = append(out, "Écrit dans vos dépôts : "+strings.Join(where, " ; ")+".",
 			"« argonis bump apply "+repo+" --pr » réécrit ces lignes et ouvre la demande de fusion ; l'outil de déploiement fait le reste.")
 	}
@@ -365,6 +370,13 @@ func prSteps(a *Action, d ActionDecl) []string {
 		return []string{fmt.Sprintf("PR #%d fusionnée, en attente du déploiement par %s (%s %s → %s).", pr.Number, deployerName(a), name, d.Current, pr.To)}
 	}
 	out := []string{fmt.Sprintf("Fusionner la PR #%d : %s %s → %s (%#q ligne %d).", pr.Number, name, d.Current, pr.To, d.File, d.Line)}
+	if pr.Prepare {
+		what := "un changement de série"
+		if pr.Leap == bump.Major {
+			what = "une montée majeure"
+		}
+		out[0] = fmt.Sprintf("La PR #%d est %s (%s %s → %s, %#q ligne %d) : à préparer, pas à fusionner d'un clic, même avec un CI vert. Lire les notes de version, sauvegarder les données, vérifier les clients et essayer hors production.", pr.Number, what, name, d.Current, pr.To, d.File, d.Line)
+	}
 	out = append(out, prState(pr)...)
 	if lv, ok := bump.ParseVersion(d.Latest); ok {
 		if tv, ok := bump.ParseVersion(pr.To); ok && bump.Compare(tv, lv) < 0 {
@@ -633,4 +645,10 @@ func (s *Store) GuestExec(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	return out, rows.Err()
+}
+
+// appliesBeyond : « argonis bump apply » changerait une ligne de série : il écrit la dernière
+// version connue, pas celle que le geste propose.
+func (a *Action) appliesBeyond() bool {
+	return slices.ContainsFunc(a.Declared, func(d ActionDecl) bool { return d.beyond != "" })
 }

@@ -138,8 +138,15 @@ type Action struct {
 	VersionCheck string `json:"version_check,omitempty"`
 	// Ajoutés en v0.7 : une déclaration n'a pas de PR (POST /api/v1/actions/open-pr peut l'ouvrir) ;
 	// une PR ouverte, au CI vert et sans conflit attend d'être fusionnée.
-	CanOpenPR    bool `json:"can_open_pr"`
+	CanOpenPR bool `json:"can_open_pr"`
+	// et corrige au moins une faille qui vous concerne ; jamais une montée majeure ou de série.
 	ReadyToMerge bool `json:"ready_to_merge"`
+	// Leap (v0.22) : l'ampleur de la montée proposée, patch, minor ou major (absent : pas une montée
+	// de version, ou versions incomparables). Prepare : majeure ou changement de série, à préparer à
+	// part. WaitFor : les actions à faire avant celle-ci (Elasticsearch avant Kibana).
+	Leap    string   `json:"leap,omitempty"`
+	Prepare bool     `json:"prepare,omitempty"`
+	WaitFor []string `json:"wait_for,omitempty"`
 	// Service : pour un geste `service`, le service de l'hôte concerné (ajouté en v0.11).
 	Service *ActionService `json:"service,omitempty"`
 	// Restart : pour un geste `restart`, ce qui attend un redémarrage ; pour un geste `kernel`,
@@ -325,10 +332,14 @@ type ActionPR struct {
 	To     string `json:"to"`
 	State  string `json:"state"`
 	CI     string `json:"ci"`
+	// Leap (v0.22) : l'ampleur de la montée, patch, minor ou major ; absent : les versions ne se
+	// comparent pas. Prepare : majeure, ou vers une autre série : à préparer, à ne pas recommander.
+	Leap    string `json:"leap,omitempty"`
+	Prepare bool   `json:"prepare,omitempty"`
 }
 
 func prOf(p store.ActionPR) ActionPR {
-	return ActionPR{Number: p.Number, URL: p.URL, Title: p.Title, To: p.To, State: p.State, CI: p.CI}
+	return ActionPR{Number: p.Number, URL: p.URL, Title: p.Title, To: p.To, State: p.State, CI: p.CI, Leap: p.Leap, Prepare: p.Prepare}
 }
 
 // PlanOf convertit le plan du store.
@@ -352,7 +363,7 @@ func PlanOf(p store.ActionPlan) Plan {
 			From: a.From, To: a.To, Via: nonNil(a.Via), Vulns: nonNil(a.Vulns), Fixes: a.Fixes, Before: a.Before, After: a.After,
 			UpTo: a.UpTo, Relevant: a.Relevant, Exploited: a.Exploited, Urgent: a.Urgent, Priority: a.Priority, Level: store.PriorityLevel(a.Priority),
 			Steps: nonNil(a.Steps), Command: a.Command, Verify: a.Verify, ToCheck: a.ToCheck, Targets: []ActionTarget{}, Links: []ActionLink{}, Declared: []ActionDecl{},
-			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(),
+			CanOpenPR: a.CanOpenPR(), ReadyToMerge: a.ReadyToMerge(), Leap: a.Leap(), Prepare: a.ToPrepare(), WaitFor: a.Wait,
 			Floating: a.Floating, Pulled: a.Pulled, Projects: a.Projects, Numbered: a.Numbered, Series: a.Series, NextSeries: a.NextSeries, SeriesChange: a.SeriesChange, LocalBuild: a.LocalBuild, Notes: a.Notes,
 		}
 		for _, t := range a.Targets {

@@ -26,6 +26,7 @@ const (
 
 	partNow     = "now"
 	partLater   = "later"
+	partPrepare = "prepare"
 	partDecided = "decided"
 )
 

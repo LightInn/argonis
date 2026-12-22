@@ -308,7 +308,7 @@
 
 {{define "actionrow"}}{{$a := .First}}<details class="act-row{{if .Urgent}} urgent{{end}}" id="{{if .Many}}ligne-{{end}}{{anchor $a.ID}}">
   <summary>
-    <span class="ar-title">{{.Title}}</span>
+    <span class="ar-title">{{.Title}}{{with $a.LeapLabel}} <span class="tag tag-leap">{{.}}</span>{{end}}</span>
     <span class="ar-gain">{{template "gain" .}}</span>
     <span class="ar-where">{{if .Many}}{{len .Projects}} {{plural (len .Projects) "projet" "projets"}}{{if gt .Total (len .Same)}}, {{.Total}} cibles{{end}} : {{range $i, $p := .Projects}}{{if lt $i 3}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{if gt (len .Projects) 3}} +{{sub (len .Projects) 3}}{{end}}{{else}}{{if .ShowProject}}{{$a.Project}}{{if $a.Targets}} · {{end}}{{end}}{{range $i, $t := $a.Targets}}{{if lt $i 3}}{{if $i}}, {{end}}{{$t.Name}}{{end}}{{end}}{{if gt (len $a.Targets) 3}} +{{sub (len $a.Targets) 3}}{{end}}{{end}}</span>
     <span class="ar-why">{{if .Exploited}}<span class="err-text">{{.Exploited}} {{plural .Exploited "exploitée" "exploitées"}} en vrai</span>{{else if .Urgent}}<span class="err-text">urgent</span>{{else if not $a.Relevant}}entretien{{end}}</span>
@@ -359,7 +359,7 @@
 
 {{define "actionbody"}}
   <div class="act-head">
-    <h3>{{.Title}}</h3>
+    <h3>{{.Title}}{{with .LeapLabel}} <span class="tag tag-leap">{{.}}</span>{{end}}</h3>
     <p class="act-where">{{range $i, $t := .Targets}}{{if $i}}, {{end}}<a href="/targets/{{pathEsc $t.ID}}">{{$t.Name}}</a>{{end}}</p>
   </div>
   <div class="act-gain">{{if not .Fixes}}

@@ -101,11 +101,17 @@ func TestActionStepsWarnWhenPRBehindLatest(t *testing.T) {
 	}
 }
 
-func TestActionStepsPicksSmallestPRReachingLatest(t *testing.T) {
+// En 0.x, la mineure est cassante : v0.168.0 change de série. La PR qui reste dans la série passe
+// devant, les autres sont citées ; sans PR dans la série, la plus petite qui atteint la dernière.
+func TestActionStepsPicksPRInSeriesFirst(t *testing.T) {
 	a := infisicalAction(t, []RepoPR{infPR(457, "v0.167.28", nil), infPR(460, "v0.168.0", nil), infPR(461, "v0.169.0", nil)}, "1", "v0.168.0")
 	d := a.Declared[0]
-	if d.PR.Number != 460 || len(d.PRs) != 3 {
-		t.Errorf("la PR la plus proche de la dernière version : %+v", d)
+	if d.PR.Number != 457 || len(d.PRs) != 3 || a.ToPrepare() {
+		t.Errorf("la PR de la série en cours : %+v", a)
+	}
+	a = infisicalAction(t, []RepoPR{infPR(460, "v0.168.0", nil), infPR(461, "v0.169.0", nil)}, "1", "v0.168.0")
+	if d := a.Declared[0]; d.PR.Number != 460 || !a.ToPrepare() || a.LeapLabel() != "majeure" {
+		t.Errorf("la PR la plus proche de la dernière version : %+v", a)
 	}
 }
 
@@ -250,7 +256,7 @@ func TestImageNotOnLatestStaysAnAction(t *testing.T) {
 	plan := infisicalPlanAt(t, "v0.167.28", "", nil, "1", "v0.168.0")
 	var found bool
 	for _, a := range plan.Actions {
-		if a.Kind == ActImage && a.To == "v0.168.0" && !a.OnLatest {
+		if a.Kind == ActImage && a.SeriesChange && a.NextSeries == "v0.168.0" && !a.OnLatest {
 			found = true
 		}
 	}

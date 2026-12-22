@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LightInn/argonis/internal/intel"
 	"github.com/LightInn/argonis/internal/report"
 	"github.com/LightInn/argonis/internal/settings"
 	"github.com/LightInn/argonis/internal/store"
@@ -32,7 +33,8 @@ func infisicalStore(t *testing.T, prs []store.RepoPR) (*store.Store, store.Actio
 		ID: "n/container:infisical/infisical", Kind: "container", Name: "infisical/infisical",
 		Image: "infisical/infisical:v0.167.23", Source: "image:inf", Project: "infisical", Deploy: flux,
 	}}, ""))
-	must(st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5}))
+	must(st.UpsertVuln(ctx, store.Vuln{ID: "DEBIAN-1", Severity: "HIGH", Score: 7.5, CVEs: []string{"CVE-2026-1"}}))
+	must(st.ReplaceKEV(ctx, []intel.KEV{{CVE: "CVE-2026-1"}})) // exploitée : elle concerne l'utilisateur, une PR qui la corrige est « prête »
 	must(st.SetPackageVulns(ctx, store.PkgKey{Ecosystem: "Debian:12", Name: "openssl", Version: "3.0.1"}, []store.PkgVuln{{VulnID: "DEBIAN-1", Fixed: "3.0.2"}}))
 	must(st.ReplaceBumps(ctx, "infra", []store.Bump{{
 		ID: "i1", Scope: "infra", Repo: "infra", File: opFile, Line: 20, Kind: "image", Name: "infisical/infisical",
@@ -157,6 +159,27 @@ func TestReadyPRsFirstOnOverview(t *testing.T) {
 	srv2, _ := New(st2, "", "test")
 	if _, body, _ = get(t, srv2.Handler(), "GET", "/", nil); strings.Contains(body, "À fusionner maintenant") {
 		t.Error("CI rouge : pas prête")
+	}
+}
+
+// Une PR majeure, CI vert compris, quitte « À fusionner maintenant » et porte sa mention.
+func TestMajorPRIsToPrepare(t *testing.T) {
+	pr := renovatePR("success")
+	pr.Changes[0].New = "v1.0.0"
+	st, _ := infisicalStore(t, []store.RepoPR{pr})
+	srv, _ := New(st, "", "test")
+	for _, page := range []string{"/", "/correctifs"} {
+		_, body, _ := get(t, srv.Handler(), "GET", page, nil)
+		if strings.Contains(body, "À fusionner maintenant") || !strings.Contains(body, `<span class="tag tag-leap">majeure</span>`) {
+			t.Errorf("%s : la montée majeure se prépare", page)
+		}
+	}
+	// Sans urgence, elle a sa section.
+	if err := st.ReplaceKEV(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ := get(t, srv.Handler(), "GET", "/correctifs", nil); !strings.Contains(body, "À préparer <span") {
+		t.Error("section « À préparer » attendue")
 	}
 }
 

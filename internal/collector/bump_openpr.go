@@ -2,6 +2,7 @@ package collector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -119,12 +120,16 @@ func (b *Bumper) prBump(ctx context.Context, job *prJob) error {
 		return fmt.Errorf("lecture des versions impossible : %w", err)
 	}
 	i := lastIndex(bumps, func(x store.Bump) bool {
-		return x.Scope == req.Repo && x.File == req.File && x.Name == req.Name && x.Current == req.Current && x.Latest == req.Latest
+		return x.Scope == req.Repo && x.File == req.File && x.Name == req.Name && x.Current == req.Current && x.Latest == cmp.Or(req.Beyond, req.Latest)
 	})
 	if i < 0 {
 		return errors.New("le plan a changé depuis la demande (version ou ligne différente) : rechargez et recommencez")
 	}
 	job.bm = bumps[i]
+	if job.bm.Latest != req.Latest {
+		// La PR reste dans la série : ni la version, ni les notes de la dernière.
+		job.bm.Latest, job.bm.Notes, job.bm.Type = req.Latest, "", ""
+	}
 	prs, err := b.Store.RepoPRs(ctx)
 	if err != nil {
 		return fmt.Errorf("lecture des PR impossible : %w", err)

@@ -45,6 +45,13 @@
 </section>
 {{end}}
 
+{{if or .Prepare .PrepareKinds}}
+<section>
+  <h2 class="section">À préparer <span class="cap">{{.PrepareN}} {{plural .PrepareN "montée majeure ou changement de série" "montées majeures ou changements de série"}} : lire les notes de version d'abord</span></h2>
+  <div class="act-rows">{{range .Prepare}}{{template "actionrow" .}}{{end}}{{range .PrepareKinds}}{{template "kindfold" .}}{{end}}</div>
+</section>
+{{end}}
+
 {{/* L'entretien ne corrige aucune faille qui vous concerne : à part, après les gestes qui en corrigent (Ensuite se replie par genre, il reste à portée de vue). */}}
 {{if or .Upkeep .UpkeepKinds}}
 <section>
@@ -57,7 +64,7 @@
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
-{{$any := or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds}}
+{{$any := or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds .Prepare .PrepareKinds}}
 {{if and .Overview.Targets (not $any) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any)}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
 

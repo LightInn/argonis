@@ -226,8 +226,11 @@ func (s *Server) gesteKind(w http.ResponseWriter, r *http.Request) {
 	d := correctifsData{Plan: plan, Kind: q.Get("kind")}
 	d.arrange()
 	groups := d.LaterKinds
-	if q.Get(paramPart) == partUpkeep {
+	switch q.Get(paramPart) {
+	case partUpkeep:
 		groups = d.UpkeepKinds
+	case partPrepare:
+		groups = d.PrepareKinds
 	}
 	for _, g := range groups {
 		if g.Kind == q.Get(paramGrp) {

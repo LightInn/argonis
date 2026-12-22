@@ -117,7 +117,7 @@ func TestRequestOpenPRRefusedWhenPRExists(t *testing.T) {
 
 func TestReadyFirst(t *testing.T) {
 	mk := func(id string, prio int, st, ci string) Action {
-		a := Action{ID: id, Priority: prio}
+		a := Action{ID: id, Priority: prio, Relevant: 1}
 		if st != "" {
 			a.Declared = []ActionDecl{{PR: &ActionPR{State: st, CI: ci}}}
 		}

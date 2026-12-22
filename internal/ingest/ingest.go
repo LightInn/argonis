@@ -198,7 +198,7 @@ func targetsOf(ctx context.Context, st *store.Store, node string, r *report.Repo
 			ID: TargetID(node, store.KindHost, ""), Kind: store.KindHost, Name: cmp.Or(r.HostName, node), Source: HostSource(node), State: "running",
 			Deploy: clipDeploy(r.HostDeploy), KernelPkgs: r.KernelPkgs, RebootRequired: r.RebootRequired, RebootPkgs: r.RebootPkgs,
 			RestartServices: r.RestartServices, ContainerEngine: cleanEngine(r.ContainerEngine),
-			Addresses: cleanAddrs(r.Addresses), Cloud: cleanCloud(r.Cloud),
+			Addresses: cleanAddrs(r.Addresses), Cloud: cleanCloud(r.Cloud), Livepatch: cleanLivepatch(r.Livepatch),
 		})
 	}
 	for _, c := range r.Containers {
@@ -680,6 +680,19 @@ func cleanAddrs(in []string) []string {
 		}
 	}
 	return out
+}
+
+var livepatchRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
+// cleanLivepatch : les noms de correctifs à chaud envoyés par une machine, bornés.
+func cleanLivepatch(names []string) string {
+	var out []string
+	for _, n := range names {
+		if livepatchRe.MatchString(n) && len(out) < 16 {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // cleanCloud : le cloud envoyé par un secondaire, s'il est connu ("" sinon).

@@ -81,11 +81,13 @@ func restartOf(r *store.ActionRestart) *ActionRestart {
 
 // KernelState est le noyau d'une machine.
 type KernelState struct {
-	TargetID        string   `json:"target_id"`
-	Name            string   `json:"name"`
-	Node            string   `json:"node"`
-	State           string   `json:"state"`
-	Action          string   `json:"action,omitempty"` // id de l'action « kernel »
+	TargetID string `json:"target_id"`
+	Name     string `json:"name"`
+	Node     string `json:"node"`
+	State    string `json:"state"`
+	Action   string `json:"action,omitempty"` // id de l'action « kernel »
+	// Livepatch (v0.22) : les correctifs à chaud actifs du noyau, séparés par des virgules ; absent si aucun.
+	Livepatch       string   `json:"livepatch,omitempty"`
 	Fixes           int      `json:"fixes"`
 	Waiting         int      `json:"waiting"`
 	WaitingRelevant int      `json:"waiting_relevant"`
@@ -353,7 +355,8 @@ func PlanOf(p store.ActionPlan) Plan {
 	}
 	for _, k := range p.Kernels {
 		out.Kernels = append(out.Kernels, KernelState{
-			TargetID: k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,
+			Livepatch: k.Livepatch,
+			TargetID:  k.TargetID, Name: k.Name, Node: k.Node, State: k.State, Action: k.Action, Fixes: k.Fixes,
 			Waiting: k.Waiting, WaitingRelevant: k.WaitingRelevant, Exploited: nonNil(k.Exploited), Urgent: k.Urgent, OSEnded: k.OSEnded,
 		})
 	}

@@ -681,7 +681,7 @@ func (s *Store) buildActions(ctx context.Context, sn *snapshot) (ActionPlan, err
 	c.settle()
 	plan := ActionPlan{
 		Open: len(c.open), Fixable: len(c.fixable), Waiting: len(c.waiting), WaitingExploited: len(c.waitingKEV),
-		NoRepo: !bumps.hasRepos, Kernels: kern.list(acc), WaitingNever: c.countWaiting(never), WaitingNeverPaid: c.paidAmong(never),
+		NoRepo: !bumps.hasRepos, Kernels: withLivepatch(kern.list(acc), sn.targets), WaitingNever: c.countWaiting(never), WaitingNeverPaid: c.paidAmong(never),
 		WaitingFollowed: c.countFollowed(never),
 	}
 	for _, x := range acc {
@@ -755,12 +755,13 @@ type planCounts struct {
 	by                                          map[string]map[string]bool // faille corrigeable → gestes qui la corrigent
 }
 
-// gather range chaque constat ouvert sous son geste, et le compte.
+// gather range chaque constat ouvert sous son geste, et le compte (une notice de correctif à chaud
+// n'en a pas : le noyau corrigé vient de la distribution, voir advisories.go).
 func (s *Store) gather(sn *snapshot, acc map[string]*actAcc, c *planCounts, kern *kernelAcc, links map[string]targetLinks, bumps *bumpIndex) {
 	now := time.Now()
 	for i := range sn.findings {
 		f := &sn.findings[i]
-		if dismissedAt(f, now) || f.Relevance == relevance.Unused || unknownVersion(acc, f) {
+		if dismissedAt(f, now) || f.Relevance == relevance.Unused || liveNotice(f.VulnID) || unknownVersion(acc, f) {
 			continue
 		}
 		if isKernelFinding(f) {

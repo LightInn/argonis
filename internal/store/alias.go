@@ -30,7 +30,7 @@ type exploitHit struct {
 }
 
 // aliasOnly : la fiche n'est pas celle d'une CVE (GO-…, GHSA-…) : elle ne la porte qu'en alias.
-func (v *vulnRow) aliasOnly() bool { return !strings.Contains(v.id, "CVE-") }
+func (v *vulnRow) aliasOnly() bool { return !strings.Contains(v.id, "CVE-") && !groupedAdvisory(v.id) }
 
 // aliasInfo : ce qu'on sait d'une fiche dont l'exploitation vient d'un alias.
 type aliasInfo struct {

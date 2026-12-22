@@ -219,6 +219,9 @@ type FindingVuln struct {
 	// Inherited : la CVE que l'avis porte en alias, exploitée dans un autre logiciel : ni KEV ni EPSS
 	// n'en sont repris (alias.go) ; vide sinon.
 	Inherited string
+	// Refs : les avis groupés de la distribution qui citent cette faille sur le même paquet (USN-…,
+	// LSN-…, DSA-…), repliés sur elle (advisories.go).
+	Refs []string
 
 	rank uint64 // rang alphabétique de VulnID (tri, voir rankParts)
 }

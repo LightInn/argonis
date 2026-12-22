@@ -947,13 +947,15 @@ type vulnData struct {
 	Rows     rowPage
 	Now      time.Time
 
-	Stage     string // l'étape du constat le moins avancé : c'est lui qui reste à faire
-	Fixed     string // version qui corrige, si tous les paquets touchés en ont une
-	FixedPkgs int    // paquets touchés qui ont une version corrigée
-	Pkgs      int    // paquets touchés (nom et version)
-	KEV       bool   // exploitée en vrai (catalogue KEV)
-	Inherited string // CVE en alias, exploitée dans un autre logiciel (store.FindingVuln.Inherited)
-	Targets   int    // cibles touchées
+	Stage     string   // l'étape du constat le moins avancé : c'est lui qui reste à faire
+	Fixed     string   // version qui corrige, si tous les paquets touchés en ont une
+	FixedPkgs int      // paquets touchés qui ont une version corrigée
+	Pkgs      int      // paquets touchés (nom et version)
+	KEV       bool     // exploitée en vrai (catalogue KEV)
+	Inherited string   // CVE en alias, exploitée dans un autre logiciel (store.FindingVuln.Inherited)
+	Refs      []string // avis groupés de la distribution qui citent la faille
+	Members   []string // avis groupé : les failles suivies qui le citent, une à une
+	Targets   int      // cibles touchées
 	Verdict   vulnVerdict
 	Gone      *vulnGone // la fiche est purgée : ce que l'historique en sait (vulngone.go)
 }
@@ -994,9 +996,16 @@ func (s *Server) vuln(w http.ResponseWriter, r *http.Request) {
 	for _, x := range found {
 		seen[x.TargetID] = true
 		d.KEV = d.KEV || x.KEV
+		if len(d.Refs) == 0 {
+			d.Refs = x.Refs
+		}
 		d.Inherited = cmp.Or(d.Inherited, x.Inherited)
 	}
 	d.Targets = len(seen)
+	if d.Members, err = s.Store.AdvisoryCVEs(r.Context(), v.ID); err != nil {
+		s.fail(w, err)
+		return
+	}
 	if d.Verdict, err = s.vulnVerdictOf(r.Context(), v.ID, found); err != nil {
 		s.fail(w, err)
 		return

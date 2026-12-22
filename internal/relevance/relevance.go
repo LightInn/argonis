@@ -147,12 +147,14 @@ type Input struct {
 	EPSSKnown bool
 	// Inherited : la CVE, portée en alias, dont l'exploitation vise un autre logiciel ("" : aucune).
 	Inherited string
-	Published time.Time
-	Summary   string
-	Details   string
-	Vuln      Features
-	Facts     PkgFacts
-	Now       time.Time // 0 : maintenant
+	// LiveNotice : une notice de correctif à chaud (LSN-…) : elle annonce un correctif du noyau.
+	LiveNotice bool
+	Published  time.Time
+	Summary    string
+	Details    string
+	Vuln       Features
+	Facts      PkgFacts
+	Now        time.Time // 0 : maintenant
 }
 
 // Distro est la décision d'une distribution de ne pas corriger une faille, ou plus tard.
@@ -253,6 +255,9 @@ func (as *assessment) observe(in Input) {
 	}
 	if in.NotBooted {
 		as.detectedUnused = append(as.detectedUnused, Reason{"kernel_not_booted", "Ancien noyau installé mais pas démarré.", Detected})
+	}
+	if in.LiveNotice {
+		as.detectedUnlikely = append(as.detectedUnlikely, Reason{"livepatch_notice", "Notice du correctif à chaud (Livepatch) : elle annonce un correctif du noyau, pas une faille de plus.", Detected})
 	}
 	as.service(in)
 	if in.Stopped {

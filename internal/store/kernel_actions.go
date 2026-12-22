@@ -44,6 +44,8 @@ type KernelState struct {
 	// OSEnded : le système de la machine n'est plus suivi par la sécurité (« Debian 11 ») : aucun
 	// noyau ne viendra, ses failles attendent pour rien (voir os_eol_actions.go) ; "" sinon.
 	OSEnded string
+	// Livepatch : les correctifs à chaud en place sur la machine ; "" : aucun, ou inconnu.
+	Livepatch string
 }
 
 // isKernelFinding : une faille du noyau d'une machine (le paquet source « linux » et ses variantes).
@@ -125,6 +127,20 @@ func (k *kernelAcc) list(acc map[string]*actAcc) []KernelState {
 		return cmp.Or(boolCmp(q.Action != "", p.Action != ""), boolCmp(q.Urgent, p.Urgent), cmp.Compare(p.Name, q.Name))
 	})
 	return out
+}
+
+// withLivepatch ajoute les correctifs à chaud actifs de chaque machine.
+func withLivepatch(ks []KernelState, targets []TargetSummary) []KernelState {
+	live := map[string]string{}
+	for i := range targets {
+		if t := &targets[i]; t.Livepatch != "" {
+			live[t.ID] = t.Livepatch
+		}
+	}
+	for i := range ks {
+		ks[i].Livepatch = live[ks[i].TargetID]
+	}
+	return ks
 }
 
 // kernelSteps : mettre à jour le noyau puis redémarrer, ou seulement redémarrer quand le noyau

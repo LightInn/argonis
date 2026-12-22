@@ -138,6 +138,7 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 	}
 	h := &historyRun{present: map[string]bool{}, installed: map[[3]string][]string{}}
 	h.current(sn)
+	h.folded = sn.folded
 	// L'état précédent est lu avant la transaction (une seule connexion : on ne peut pas lire
 	// à côté d'elle) ; seul le collecteur écrit cette table.
 	if h.old, err = s.historyOpen(ctx, len(h.cur)); err != nil {
@@ -183,6 +184,7 @@ type historyRun struct {
 	day       dailyCounts
 	present   map[string]bool        // cibles présentes
 	installed map[[3]string][]string // cible, écosystème, paquet → versions installées
+	folded    map[foldKey]bool       // avis groupés que leurs CVE remplacent
 	ts        string                 // horodatage de ce passage
 	first     bool                   // toute première analyse : on retient l'état sans rien inscrire
 }
@@ -308,7 +310,7 @@ func (h *historyRun) planGone() (ops []historyOp, opened map[historyKey]string) 
 			if _, seen := opened[moved]; !seen {
 				opened[moved] = r.opened
 			}
-		} else if !h.first {
+		} else if !h.first && !h.folded[foldKey{k.eco, k.pkg, k.vuln}] {
 			op.event, op.to = h.whyGone(k, r)
 		}
 		ops = append(ops, op)

@@ -5,6 +5,7 @@
   <p class="hero-meta"><a class="back" href="/failles">← Failles</a><span>{{template "clock" ""}}</span></p>
   <h1 class="mono">{{if .CVEs}}{{index .CVEs 0}}{{else}}{{.ID}}{{end}}</h1>
   {{if and .CVEs (ne (index .CVEs 0) .ID)}}<p class="vuln-alias small">aussi <code>{{.ID}}</code>{{range $i, $c := .CVEs}}{{if $i}}, <code>{{$c}}</code>{{end}}{{end}}</p>{{end}}
+  {{if $.Refs}}<p class="vuln-alias small">avis de la distribution : {{range $i, $c := $.Refs}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $c}}"><code>{{$c}}</code></a>{{end}}</p>{{end}}
   <p class="vuln-badges"><span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}{{if .Score}} <b>{{score .Score}}</b>{{end}}</span>
     {{if $.KEV}}<span class="tag tag-kev">exploitée en vrai</span>{{else if $.Inherited}}<span class="tag" title="{{$.Inherited}} est exploitée dans un autre logiciel que ce paquet : ni KEV ni EPSS n'en sont repris">exploitation de {{$.Inherited}} : autre implémentation</span>{{end}}
     <span class="tag tag-imp tag-imp-{{lower $.Impact.Code}}" title="{{$.Impact.Label}}">#{{$.Impact.Code}}</span></p>
@@ -15,12 +16,16 @@
 {{with .Verdict}}<section class="verdict" aria-label="En bref">
   <p class="vd-concern">{{if .Relevant}}<b class="err-text">Vous concerne</b> sur {{.Relevant}} {{plural .Relevant "cible" "cibles"}}{{if .Elsewhere}}, présente aussi sur {{.Elsewhere}} autre{{if gt .Elsewhere 1}}s{{end}} sans vous concerner{{end}}.
   {{else if .Elsewhere}}<b>Ne vous concerne probablement pas</b> : présente sur {{.Elsewhere}} {{plural .Elsewhere "cible" "cibles"}}, mais hors d'atteinte ou écartée{{if gt .Elsewhere 1}} partout{{end}}.
+  {{else if $.Members}}Avis groupé : les failles qu'il regroupe sont suivies une à une, il n'en ajoute aucune.
   {{else}}<b>Aucune de vos cibles</b> n'a le paquet touché.{{end}}</p>
   <p class="vd-geste">{{if .Gestes}}Corrigée par {{range $i, $a := .Gestes}}{{if $i}} ; {{end}}<a href="/correctifs#{{anchor $a.ID}}">{{$a.Label}}</a>{{end}}{{if .More}} et {{.More}} {{plural .More "autre geste" "autres gestes"}} dans <a href="/correctifs">À faire</a>{{end}}.
   {{else if .Mitigate}}Aucun geste ne la corrige ; en attendant, <a href="/correctifs#{{anchor .Mitigate.ID}}">réduire l'exposition</a> de {{.Shielded}} {{plural .Shielded "cible" "cibles"}}{{if $.Fixed}} (correctif publié : <span class="fix">{{$.Fixed}}</span>){{end}}.
   {{else if $.Fixed}}Correctif publié (<span class="fix">{{$.Fixed}}</span>) : le geste qui le pose est dans <a href="/correctifs">À faire</a>.
   {{else if (or .Relevant .Elsewhere)}}Aucun correctif publié : aucun geste ne la corrige pour l'instant ; Argonis vous prévient quand il paraît.{{end}}</p>
 </section>{{end}}
+
+{{with .Members}}<section><h2 class="section">{{len .}} {{plural (len .) "faille suivie" "failles suivies"}} de cet avis</h2>
+<p class="small">{{range $i, $v := .}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}"><code>{{$v}}</code></a>{{end}}</p></section>{{end}}
 
 <section id="findings">
 <h2 class="section">{{if .Targets}}{{.Targets}} {{plural .Targets "cible touchée" "cibles touchées"}}{{else}}Aucune cible touchée{{end}}

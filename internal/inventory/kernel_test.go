@@ -128,3 +128,19 @@ Version: 6.12.57-1
 		t.Errorf("paquets qui demandent le redémarrage : %v", k.RebootPkgs)
 	}
 }
+
+func TestLivepatches(t *testing.T) {
+	root := t.TempDir()
+	for name, enabled := range map[string]string{"lkp_Ubuntu_6_8_0_100_100_generic_123": "1\n", "kpatch_ancien": "0\n"} {
+		dir := filepath.Join(root, "sys/kernel/livepatch", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "enabled"), []byte(enabled), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := RunningKernelAt(root).Livepatch; len(got) != 1 || got[0] != "lkp_Ubuntu_6_8_0_100_100_generic_123" {
+		t.Errorf("correctifs à chaud : %v", got)
+	}
+}

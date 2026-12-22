@@ -325,6 +325,7 @@ var columnMigrations = []columnMigration{
 		`ALTER TABLE kev ADD COLUMN product TEXT NOT NULL DEFAULT ''`,
 		`UPDATE feeds SET fetched_at = '' WHERE name = 'kev'`,
 	}},
+	addColumn("targets", "livepatch", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("latest_versions", "series", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "detail", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "package", `TEXT NOT NULL DEFAULT ''`),
@@ -789,6 +790,9 @@ type Target struct {
 	ContainerEngine string
 	// Addresses (hôte) : les adresses de la machine (nil : inconnues), voir report.Report.Addresses.
 	Addresses []string
+	// Livepatch (hôte) : les correctifs à chaud du noyau en place (noms de /sys/kernel/livepatch,
+	// séparés par des virgules ; vide : aucun).
+	Livepatch string
 	// Cloud (hôte) : le cloud à NAT 1:1 qui l'héberge (services.Cloud*, "" : aucun reconnu).
 	Cloud string
 	// Exposure : l'exposition déclarée ou constatée (Exposure*, "" : devinée par l'adresse
@@ -833,8 +837,8 @@ func (s *Store) syncTargets(ctx context.Context, node string, targets []Target, 
 			_, err := tx.ExecContext(ctx, `
 INSERT INTO targets(id, node, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd, livepatch)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=excluded.name, image=excluded.image, source=excluded.source,
 	state=excluded.state, public_ports=excluded.public_ports, coolify_uuid=excluded.coolify_uuid,
 	coolify_name=excluded.coolify_name, coolify_kind=excluded.coolify_kind, coolify_project=excluded.coolify_project,
@@ -843,12 +847,12 @@ ON CONFLICT(id) DO UPDATE SET node=excluded.node, kind=excluded.kind, name=exclu
 	kernel_pkgs=excluded.kernel_pkgs, reboot_required=excluded.reboot_required, image_digest=excluded.image_digest,
 	reboot_pkgs=excluded.reboot_pkgs, restart_services=excluded.restart_services,
 	container_engine=excluded.container_engine, addresses=excluded.addresses, cloud=excluded.cloud, tag_moved=excluded.tag_moved, built=excluded.built,
-	start_cmd=excluded.start_cmd`,
+	start_cmd=excluded.start_cmd, livepatch=excluded.livepatch`,
 				t.ID, node, t.Kind, t.Name, t.Image, t.Source, t.State, strings.Join(t.PublicPorts, ","), t.CoolifyUUID,
 				t.CoolifyName, t.CoolifyKind, t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, t.Platform, t.Own,
 				Exposed(t.PublicPorts, t.CoolifyFQDN), ts, t.Project, deployJSON(t.Deploy), strings.Join(t.KernelPkgs, "\n"), t.RebootRequired, t.ImageDigest,
 				strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
-				strings.Join(t.Addresses, ","), t.Cloud, t.TagMoved, t.Built, startCmdJSON(t.Command, t.Args))
+				strings.Join(t.Addresses, ","), t.Cloud, t.TagMoved, t.Built, startCmdJSON(t.Command, t.Args), t.Livepatch)
 			if err != nil {
 				return err
 			}
@@ -903,7 +907,7 @@ func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]sync
 	out := map[string]syncedTarget{}
 	err := s.each(ctx, `SELECT id, kind, name, image, source, state, public_ports, coolify_uuid, coolify_name, coolify_kind,
 	coolify_project, coolify_fqdn, coolify_git, platform, own, exposed, present, last_seen, project, deploy, kernel_pkgs, reboot_required, image_digest,
-	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd
+	reboot_pkgs, restart_services, container_engine, addresses, cloud, tag_moved, built, start_cmd, livepatch
 	FROM targets WHERE node=?`, func(rows *sql.Rows) error {
 		var id string
 		var t Target
@@ -912,7 +916,7 @@ func (s *Store) syncedTargets(ctx context.Context, node string) (map[string]sync
 		var r syncedTarget
 		if err := rows.Scan(&id, &t.Kind, &t.Name, &t.Image, &t.Source, &t.State, &ports, &t.CoolifyUUID, &t.CoolifyName, &t.CoolifyKind,
 			&t.CoolifyProject, &t.CoolifyFQDN, &t.CoolifyGit, &t.Platform, &t.Own, &exposed, &r.present, &r.lastSeen, &t.Project, &deploy,
-			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine, &addrs, &t.Cloud, &t.TagMoved, &t.Built, &start); err != nil {
+			&kernel, &t.RebootRequired, &t.ImageDigest, &rebootPkgs, &restart, &t.ContainerEngine, &addrs, &t.Cloud, &t.TagMoved, &t.Built, &start, &t.Livepatch); err != nil {
 			return err
 		}
 		t.Command, t.Args = parseStartCmd(start)
@@ -937,7 +941,7 @@ func rowSig(node string, t Target, ports, kernel, deploy string, exposed bool) s
 		t.CoolifyProject, t.CoolifyFQDN, t.CoolifyGit, strconv.FormatBool(t.Platform), strconv.FormatBool(t.Own), strconv.FormatBool(exposed),
 		t.Project, deploy, kernel, strconv.FormatBool(t.RebootRequired), t.ImageDigest,
 		strings.Join(t.RebootPkgs, "\n"), strings.Join(t.RestartServices, "\n"), t.ContainerEngine,
-		strings.Join(t.Addresses, ","), t.Cloud, strconv.FormatBool(t.TagMoved), strconv.FormatBool(t.Built),
+		strings.Join(t.Addresses, ","), t.Cloud, strconv.FormatBool(t.TagMoved), strconv.FormatBool(t.Built), t.Livepatch,
 		startCmdJSON(t.Command, t.Args),
 	}, "\x1f")
 }

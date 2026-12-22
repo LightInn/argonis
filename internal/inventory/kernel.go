@@ -21,6 +21,8 @@ type Kernel struct {
 	RebootRequired bool
 	// RebootPkgs : les paquets qui ont demandé le redémarrage (/var/run/reboot-required.pkgs).
 	RebootPkgs []string
+	// Livepatch : les correctifs à chaud actifs (/sys/kernel/livepatch : « lkp_Ubuntu_…_103 »).
+	Livepatch []string
 }
 
 // RunningKernel relève le noyau en cours sous la racine d'un hôte inventorié. Si cette racine
@@ -36,7 +38,7 @@ func RunningKernelAt(root string) Kernel {
 }
 
 func runningKernel(root string, osrelease ...string) Kernel {
-	k := Kernel{Release: firstLine(osrelease)}
+	k := Kernel{Release: firstLine(osrelease), Livepatch: livepatches(root)}
 	for _, p := range []string{"var/run/reboot-required", "run/reboot-required"} {
 		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
 			k.RebootRequired = true
@@ -78,6 +80,18 @@ func runningKernel(root string, osrelease ...string) Kernel {
 	// installée dans le conteneur n'y démarrera jamais.
 	k.RebootRequired = k.RebootRequired || !inContainer(root) && images.newerInstalled()
 	return k
+}
+
+// livepatches : les correctifs à chaud que le noyau dit actifs.
+func livepatches(root string) []string {
+	files, _ := filepath.Glob(filepath.Join(root, "sys/kernel/livepatch/*/enabled")) // motif fixe : jamais d'erreur
+	var out []string
+	for _, f := range files {
+		if firstLine([]string{f}) == "1" && len(out) < 16 {
+			out = append(out, filepath.Base(filepath.Dir(f)))
+		}
+	}
+	return out
 }
 
 // inContainer : systemd a reconnu un conteneur au démarrage (il écrit son genre dans

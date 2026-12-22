@@ -168,7 +168,8 @@ type snapshot struct {
 	services map[string][]HostService // cible (hôte) → services installés
 	// hostListen : relevé d'écoute de chaque hôte, et ses interfaces d'administration ouvertes.
 	hostListen map[string]hostListen
-	sources    []ScanSource // relevé par source de chaque machine (scan_sources.go)
+	folded     map[foldKey]bool // avis groupés repliés sur leurs CVE (advisories.go)
+	sources    []ScanSource     // relevé par source de chaque machine (scan_sources.go)
 
 	overviewOnce sync.Once
 	overview     Overview
@@ -248,6 +249,8 @@ type vulnRow struct {
 	epssKnown                      bool
 	otherPlatform, disputed        *bool
 	impact                         string
+	refs                           []string     // avis groupés qui citent la faille (advisories.go)
+	hits                           []exploitHit // avis groupé : exploitation de chacune de ses CVE
 	inherited                      string       // CVE dont l'exploitation ne vaut pas pour cet avis (alias.go)
 	view                           *FindingVuln // partie commune des constats de la faille, faite au premier
 }
@@ -257,7 +260,7 @@ func (v *vulnRow) findingVuln() *FindingVuln {
 	if v.view == nil {
 		v.view = &FindingVuln{
 			VulnID: v.id, CVEs: v.cves, Summary: v.summary, Severity: v.severity, Score: v.score,
-			KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown, Published: v.published, Impact: v.impact, Inherited: v.inherited,
+			KEV: v.kev, Ransomware: v.ransomware, EPSS: v.epss, EPSSKnown: v.epssKnown, Published: v.published, Impact: v.impact, Inherited: v.inherited, Refs: v.refs,
 		}
 	}
 	return v.view
@@ -290,6 +293,7 @@ func (s *Store) buildSnapshot(ctx context.Context) (*snapshot, error) {
 	}
 	sn.findings = in.assemble(time.Now())
 	sn.services, sn.osTargets, sn.hostListen = in.services, in.osTargets, in.hostListen
+	sn.folded = in.folded
 	sortFindings(sn.findings)
 	sn.byTarget = map[string][]int{}
 	sn.byVuln = map[string][]int{}
@@ -329,6 +333,7 @@ type snapInputs struct {
 	// hostListen : le relevé d'écoute de chaque hôte, avec ses interfaces d'administration
 	// ouvertes (admin.go).
 	hostListen map[string]hostListen
+	folded     map[foldKey]bool // avis groupés repliés sur leurs CVE (advisories.go)
 }
 
 func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
@@ -363,6 +368,7 @@ func (s *Store) snapInputs(ctx context.Context) (*snapInputs, error) {
 	if err := s.addDetails(ctx, in); err != nil {
 		return nil, err
 	}
+	in.foldAdvisories()
 	if err := s.loadExposure(ctx, in); err != nil {
 		return nil, err
 	}
@@ -672,6 +678,9 @@ WHERE k.cve IS NOT NULL OR e.cve IS NOT NULL`, func(r *sql.Rows) error {
 			pending[id].hits = append(pending[id].hits, h)
 		default:
 			v.exploitation(h.ransom, h.epss)
+			if groupedAdvisory(id) {
+				v.hits = append(v.hits, h)
+			}
 		}
 		return nil
 	})
@@ -883,7 +892,7 @@ func (as *assembly) assess(ak assessKey, k PkgKey, f *Finding) relevance.Result 
 		OtherPlatform: v.otherPlatform, Disputed: v.disputed, Fixed: f.Fixed,
 		Ecosystem: k.Ecosystem, Package: k.Name, Version: k.Version, Locations: a.locs,
 		Container: ak.container, Stopped: ak.stopped, NotBooted: ak.notBooted, Listening: ak.listening, ServicesKnown: ak.servicesKnown, Service: ak.service, ByCPE: ak.cpe, ThirdParty: ak.third, Exposed: f.Exposed, ExposureUnsure: ak.unsure, KEV: f.KEV, EPSS: f.EPSS, EPSSKnown: f.EPSSKnown,
-		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start, Inherited: f.Inherited,
+		Published: f.Published, Summary: v.summary, Details: v.details, Vuln: v.features, Start: ak.start, Inherited: f.Inherited, LiveNotice: liveNotice(v.id),
 		Facts: relevance.PkgFacts{DevOnly: a.dev, LayerCmd: a.layerCmd, Reach: a.reach, Linked: a.linked, Binaries: a.binaries(), Path: a.path},
 		Now:   as.now,
 	})
@@ -1104,7 +1113,7 @@ func (s *Store) loadTargets(ctx context.Context, where string, args ...any) ([]t
 	err := s.each(ctx, `
 SELECT t.id, t.node, t.kind, t.name, t.image, t.source, t.state, t.public_ports, t.coolify_uuid, t.coolify_name,
 	t.coolify_kind, t.coolify_project, t.coolify_fqdn, t.coolify_git, t.platform, t.own, t.present, t.last_seen, t.exposed, t.project, t.deploy, t.kernel_pkgs, t.reboot_required, t.image_digest,
-	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, t.cloud, t.tag_moved, t.built, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0),
+	t.reboot_pkgs, t.restart_services, t.container_engine, t.addresses, t.cloud, t.tag_moved, t.built, t.livepatch, COALESCE(src.error, ''), COALESCE(src.scanned_at, ''), MAX(COALESCE(src.pkg_count, 0), 0),
 	COALESCE(src.origin, ''), COALESCE(src.revision, ''), t.start_cmd, COALESCE(src.start, '')
 FROM targets t LEFT JOIN sources src ON src.id = t.source
 WHERE `+where+`
@@ -1114,7 +1123,7 @@ ORDER BY t.node, t.kind = 'container', t.platform, t.coolify_project = '', t.coo
 		if err := r.Scan(&ts.ID, &ts.Node, &ts.Kind, &ts.Name, &ts.Image, &ts.Source, &ts.State, &ports, &ts.CoolifyUUID,
 			&ts.CoolifyName, &ts.CoolifyKind, &ts.CoolifyProject, &ts.CoolifyFQDN, &ts.CoolifyGit, &ts.Platform, &ts.Own,
 			&ts.Present, &seen, &ts.exposedFlag, &ts.Project, &deploy, &kernel, &ts.rebootRequired, &ts.ImageDigest,
-			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.Cloud, &ts.TagMoved, &ts.Built, &ts.SourceError, &scanned, &ts.Packages,
+			&rebootPkgs, &restart, &ts.ContainerEngine, &addrs, &ts.Cloud, &ts.TagMoved, &ts.Built, &ts.Livepatch, &ts.SourceError, &scanned, &ts.Packages,
 			&ts.ImageSource, &ts.ImageRevision, &ts.startCmd, &ts.imageStart); err != nil {
 			return err
 		}
@@ -1232,7 +1241,8 @@ func (m *findingMatch) state(x *Finding) bool {
 func (m *findingMatch) text(x *Finding) bool {
 	q := m.q
 	return q == "" || containsFold(x.VulnID, q) || containsFold(x.Package, q) || containsFold(x.Summary, q) ||
-		slices.ContainsFunc(x.CVEs, func(c string) bool { return containsFold(c, q) })
+		slices.ContainsFunc(x.CVEs, func(c string) bool { return containsFold(c, q) }) ||
+		slices.ContainsFunc(x.Refs, func(c string) bool { return containsFold(c, q) })
 }
 
 // each visite sans copie les constats du filtre (limite et décalage ignorés) : pour ceux qui

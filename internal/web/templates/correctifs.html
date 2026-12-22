@@ -68,4 +68,4 @@
 {{if and .Overview.Targets (not $any) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any)}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 {{end}}
 
-{{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{end}}
+{{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{if .Livepatch}} (correctif à chaud actif : <code>{{.Livepatch}}</code>, il en couvre une partie jusqu'au prochain démarrage){{end}}{{end}}

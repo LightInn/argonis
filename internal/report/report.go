@@ -223,6 +223,8 @@ type Report struct {
 	// RebootPkgs : les paquets qui ont demandé ce redémarrage (/var/run/reboot-required.pkgs),
 	// quand la distribution les écrit.
 	RebootPkgs []string `json:"reboot_pkgs,omitempty"`
+	// Livepatch : les correctifs à chaud actifs du noyau (/sys/kernel/livepatch).
+	Livepatch []string `json:"livepatch,omitempty"`
 	// RestartServices : unités systemd dont un processus garde en mémoire une bibliothèque ou un
 	// programme remplacé sur le disque par une mise à jour : la correction n'est active qu'après
 	// leur redémarrage. Lu dans /proc, sans rien exécuter.

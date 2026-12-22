@@ -22,6 +22,9 @@ type Intrusion struct {
 	Bytes        int64             `json:"bytes"`
 	CPUms        int64             `json:"cpu_ms"`
 	Observations []IntrusionObs    `json:"observations"`
+	// Retry : un contrôle n'a pas abouti pour une cause passagère (machine trop chargée) : le
+	// passage est à refaire bientôt. Pour la machine qui l'a fait, jamais envoyé.
+	Retry bool `json:"-"`
 }
 
 // IntrusionObs : une observation (voir intrusion.Observation).

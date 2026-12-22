@@ -41,7 +41,13 @@ type Env struct {
 	// changé depuis (ou qu'elle n'a pas) : le paquet qui les livre explique un écart.
 	classifyChanged bool
 	pkgs            *pkgIndex // base de paquets, lue au premier besoin
+	quiet           func(context.Context) error
 }
+
+// WaitQuiet règle ce qu'attend une lecture coûteuse (journalctl) avant de partir : le
+// collecteur y attend la fin d'une analyse d'images, qui prendrait au passage, à sa priorité
+// minimale, le CPU et le disque dont il a besoin. f rend une erreur pour arrêter (contexte).
+func (e *Env) WaitQuiet(f func(context.Context) error) { e.quiet = f }
 
 // NewEnv prépare les lectures d'un passage : r lit la machine, cache évite de relire un
 // fichier qui n'a pas bougé, t limite le débit.
@@ -122,6 +128,11 @@ func (e *Env) Journal(ctx context.Context, q JournalQuery) ([]byte, error) {
 	jr, ok := e.r.(JournalReader)
 	if !ok {
 		return nil, ErrUnsupported
+	}
+	if e.quiet != nil {
+		if err := e.quiet(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.th.WaitFile(ctx); err != nil {
 		return nil, err

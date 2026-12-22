@@ -379,15 +379,19 @@ func sshRead(ctx context.Context, e *Env, t *sshTally) error {
 	return nil
 }
 
-// sshJournalError : le journal de systemd n'est pas lisible d'ici. S'il existe sur la machine,
+// sshJournalError : le journal de systemd n'a pas été lu. Lu trop lentement, le contrôle est à
+// refaire (ErrSlow). S'il n'est pas lisible d'ici alors qu'il existe sur la machine,
 // le contrôle est impossible (machine non vérifiée) : on ne perd pas le suivi des connexions
 // sans le dire. Seule une machine sans aucun journal rend le contrôle indisponible.
 func sshJournalError(ctx context.Context, e *Env, err, tooBig error) error {
-	if tooBig != nil {
-		return tooBig
-	}
 	dir, serr := journalDir(ctx, e)
 	switch {
+	case errors.Is(err, ErrSlow):
+		// Lisible, mais pas lu à temps (machine chargée) : le dire tel quel, sans le déclarer
+		// illisible ; le passage est refait bientôt (Result.Retry).
+		return fmt.Errorf("la lecture du journal de systemd (%s) n'a pas abouti : %w : %w", cmp.Or(dir, "journald"), err, ErrUnreadable)
+	case tooBig != nil:
+		return tooBig
 	case serr != nil:
 		return fmt.Errorf("journal de systemd : %w ; %w", serr, ErrUnreadable)
 	case dir != "":

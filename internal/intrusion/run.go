@@ -17,6 +17,9 @@ type Result struct {
 	Unavailable  map[string]string // contrôles indisponibles sur cette machine et leur motif
 	Skipped      []string          // contrôles non lancés (budget épuisé ou arrêt)
 	Incomplete   bool
+	// Retry : un contrôle n'a pas abouti pour une cause passagère (ErrSlow) : le passage est à
+	// refaire bientôt.
+	Retry        bool
 	Files, Bytes int64
 	Elapsed      time.Duration
 }
@@ -43,6 +46,7 @@ func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Resu
 			res.Unavailable[c.ID] = Reason(err)
 		case err != nil:
 			res.Unreadable[c.ID] = Reason(err)
+			res.Retry = res.Retry || errors.Is(err, ErrSlow)
 		default:
 			res.Ran = append(res.Ran, c.ID)
 			res.Removal[c.ID] = c.Removal
@@ -55,7 +59,7 @@ func Run(ctx context.Context, checks []Check, e *Env, budget time.Duration) Resu
 }
 
 // sentinels : textes des erreurs de catégorie, qui n'apprennent rien à qui lit le motif.
-var sentinels = []error{ErrUnreadable, ErrUnavailable, ErrUnsupported}
+var sentinels = []error{ErrUnreadable, ErrUnavailable, ErrUnsupported, ErrSlow}
 
 // Reason rend le motif d'un contrôle en une ligne lisible : sans les catégories répétées
 // (« : contrôle impossible »), sans retour à la ligne.

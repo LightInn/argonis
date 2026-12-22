@@ -36,7 +36,17 @@ type IntrusionPlan struct {
 	redone  bool      // le passage d'après une mise à jour est lancé (une fois par démarrage)
 	retryAt time.Time // passage non réglé : pas de nouvel essai avant (en mémoire : un redémarrage retente)
 	fails   int       // passages non réglés d'affilée, pour espacer les essais
+	soonAt  time.Time // passage réglé, mais un contrôle n'a pas abouti faute de temps : à refaire à cette heure
+	soon    int       // essais de ce genre d'affilée (au plus IntrusionSoonMax)
 }
+
+// IntrusionSoon : l'attente avant de refaire un passage dont un contrôle n'a pas abouti pour une
+// cause passagère (journal lu trop lentement, machine chargée), au plus IntrusionSoonMax fois
+// d'affilée ; ensuite, le passage du lendemain. Comme sur le principal.
+var IntrusionSoon = 15 * time.Minute
+
+// IntrusionSoonMax : nouveaux essais d'affilée au plus après un contrôle lu trop lentement.
+const IntrusionSoonMax = 3
 
 // IntrusionRetry : l'attente avant de refaire un passage qui n'a pas abouti (principal
 // injoignable, passage en panique), au lieu d'attendre l'heure creuse du lendemain. Elle double
@@ -95,9 +105,11 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 		return
 	}
 	redo := p.redoAfterUpdate(a.Version)
-	if !redo && !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
+	soon := !p.soonAt.IsZero() && !now.Before(p.soonAt)
+	if !redo && !soon && !collector.IntrusionDue(now, p.lastRun(), p.Every, p.Hour) || !p.busy.CompareAndSwap(false, true) {
 		return
 	}
+	p.soonAt = time.Time{}
 	if redo {
 		p.redone = true
 		slog.Info("contrôle d'intrusion refait après la mise à jour d'Argonis", "version", a.Version)
@@ -107,7 +119,7 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 	// pour qu'un envoi raté ou une panique ne le relance pas à chaque tour de la boucle.
 	p.retryAt = now.Add(p.retryDelay())
 	go func() {
-		settled := false
+		settled, slow := false, false
 		defer p.busy.Store(false)
 		defer func() {
 			if r := recover(); r != nil {
@@ -116,23 +128,42 @@ func (a *Agent) intrusionTick(ctx context.Context) {
 			if settled {
 				p.fails = 0
 				p.setLast(now, a.Version)
+				p.planSoon(slow)
 			} else {
 				p.fails++
 			}
 		}()
-		settled = a.sendIntrusion(ctx)
+		settled, slow = a.sendIntrusion(ctx)
 	}()
 }
 
+// planSoon : un contrôle du passage réglé n'a pas abouti faute de temps (slow) : le passage
+// est refait dans IntrusionSoon, au plus IntrusionSoonMax fois d'affilée.
+func (p *IntrusionPlan) planSoon(slow bool) {
+	switch {
+	case !slow:
+		p.soon = 0
+	case p.soon < IntrusionSoonMax:
+		p.soon++
+		p.soonAt = time.Now().Add(IntrusionSoon)
+		p.retryAt = p.soonAt
+		slog.Info("contrôle d'intrusion : nouvel essai prévu, un contrôle n'a pas abouti faute de temps", "dans", IntrusionSoon)
+	default:
+		p.soon = 0 // le passage du lendemain aura de nouveau ses essais
+		slog.Warn("contrôle d'intrusion : un contrôle n'aboutit toujours pas faute de temps, prochain essai au passage suivant")
+	}
+}
+
 // sendIntrusion contrôle la machine et envoie le passage au principal. Il dit si le passage
-// est réglé : envoyé, ou refusé pour de bon par un principal qui ne les reçoit pas.
-func (a *Agent) sendIntrusion(ctx context.Context) bool {
+// est réglé : envoyé, ou refusé pour de bon par un principal qui ne les reçoit pas ; et si un
+// contrôle est à refaire bientôt (slow).
+func (a *Agent) sendIntrusion(ctx context.Context) (settled, slow bool) {
 	release := intrusion.LowPriority()
 	defer release()
 	rep := a.Intrusion.Pass(ctx)
 	if ctx.Err() != nil { // service arrêté pendant le passage : incomplet, refait au démarrage
 		slog.Info("contrôle d'intrusion interrompu par l'arrêt du service, refait au démarrage")
-		return false
+		return false, false
 	}
 	rep.Version = a.Version
 	err := a.Client.SendIntrusion(context.WithoutCancel(ctx), rep)
@@ -143,10 +174,10 @@ func (a *Agent) sendIntrusion(ctx context.Context) bool {
 		if ctx.Err() == nil {
 			slog.Warn("contrôle d'intrusion non envoyé au principal, nouvel essai plus tard", "erreur", err, "dans", a.Intrusion.retryDelay())
 		}
-		return false
+		return false, false
 	default:
 		slog.Info("contrôle d'intrusion envoyé", "contrôles", len(rep.Ran), "impossibles", len(rep.Unreadable), "observations", len(rep.Observations),
 			"fichiers", rep.Files, "cpu_ms", rep.CPUms)
 	}
-	return true
+	return true, rep.Retry
 }

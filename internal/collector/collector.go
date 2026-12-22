@@ -87,6 +87,9 @@ type Collector struct {
 	IntrusionRate     struct{ FilesPerSec, BytesPerSec int } // débit maximal (tout à 0 : 50 fichiers/s, 5 Mio/s ; négatif : sans limite)
 	IntrusionPause    time.Duration                          // pause entre deux machines (0 : 2 s ; négatif : aucune)
 	intrusionBusy     atomic.Bool                            // un passage est en cours
+	scanning          atomic.Bool                            // une analyse (pass) est en cours
+	intrusionRetryAt  atomic.Int64                           // passage à refaire à cette heure (UnixNano, 0 : aucun), après ErrSlow
+	intrusionRetries  atomic.Int32                           // nouveaux essais faits d'affilée
 	intrusionRedone   bool                                   // le passage d'après une mise à jour d'Argonis est lancé (une fois par démarrage)
 	eolRetry          time.Time                              // fins de support : pas de nouvel essai avant (après un échec)
 	distroRetry       time.Time                              // suivi de Debian : idem
@@ -1088,6 +1091,10 @@ func (c *Collector) Loop(ctx context.Context, scanEvery, matchEvery time.Duratio
 				lastFail = time.Now()
 			}
 		}
+		// Après l'analyse du tour, jamais avant : le passage refait après une mise à jour
+		// partait au premier tour, en même temps que l'analyse complète, et journalctl, à la
+		// priorité minimale, n'y recevait presque plus de CPU.
+		c.startIntrusion(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -1116,6 +1123,8 @@ func (c *Collector) heartbeat(ctx context.Context, every time.Duration) {
 
 // pass lance une analyse, puis rend au système la mémoire qu'elle a jetée.
 func (c *Collector) pass(ctx context.Context, kind string, targets []string) error {
+	c.scanning.Store(true)
+	defer c.scanning.Store(false)
 	var err error
 	if kind == KindTarget {
 		err = c.RunTargets(ctx, targets)
@@ -1191,7 +1200,6 @@ func (c *Collector) chores(ctx context.Context, lastCheck *time.Time) {
 	c.updateTick(ctx, lastCheck)
 	c.testAlertTick(ctx)
 	c.reportTick(ctx, time.Now())
-	c.startIntrusion(ctx)
 	c.remoteIntrusionAlerts(ctx)
 	if c.Notifier != nil {
 		if err := c.Notifier.Machines(ctx, time.Now()); err != nil {

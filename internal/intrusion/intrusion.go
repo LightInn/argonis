@@ -128,6 +128,10 @@ var (
 	// d'authentification lisible, par exemple). Le contrôle est « indisponible ici » : la
 	// machine n'en est pas moins vérifiée par les autres contrôles.
 	ErrUnavailable = errors.New("contrôle indisponible ici")
+	// ErrSlow : une lecture arrêtée faute de temps ou par le système (machine chargée, mémoire
+	// du service), pas parce qu'elle est impossible. Le contrôle est à refaire bientôt
+	// (Result.Retry), sans attendre le lendemain. Le motif dit la cause ; ce texte s'en retire.
+	ErrSlow = errors.New("à refaire")
 )
 
 // JournalReader est un Reader qui sait aussi lire le journal de systemd (journald) de la

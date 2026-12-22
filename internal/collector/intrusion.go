@@ -43,7 +43,18 @@ const (
 	defaultIntrusionBytesPerSec = 5 << 20
 	defaultIntrusionBudget      = 10 * time.Minute
 	defaultIntrusionPause       = 2 * time.Second
+	// intrusionRetryEvery : l'attente avant de refaire un passage dont un contrôle n'a pas
+	// abouti pour une cause passagère (intrusion.ErrSlow : machine trop chargée), au plus
+	// intrusionRetryMax fois d'affilée ; ensuite, le passage du lendemain.
+	intrusionRetryEvery = 15 * time.Minute
+	intrusionRetryMax   = 3
+	// scanQuietMax : l'attente au plus, avant une lecture coûteuse (journalctl), qu'une
+	// analyse en cours rende la main. Au-delà, la lecture part quand même.
+	scanQuietMax = 3 * time.Minute
 )
+
+// scanQuietStep : tous les combien scanQuiet regarde si l'analyse a rendu la main.
+var scanQuietStep = 5 * time.Second
 
 // IntrusionDue : intrusionDue, pour un secondaire qui planifie son propre passage.
 func IntrusionDue(now, last time.Time, every time.Duration, hour int) bool {
@@ -113,7 +124,7 @@ func (c *Collector) intrusionSnapshot() intrusionConfig {
 // principale ni superposer deux passages.
 func (c *Collector) startIntrusion(ctx context.Context) {
 	req, _ := c.Store.TakeMeta(ctx, store.MetaIntrusionRequest)
-	if c.intrusionBusy.Load() {
+	if c.intrusionBusy.Load() || c.scanning.Load() {
 		if req != "" { // la demande attendra la fin du passage en cours
 			_ = c.Store.SetMeta(ctx, store.MetaIntrusionRequest, req)
 		}
@@ -122,11 +133,17 @@ func (c *Collector) startIntrusion(ctx context.Context) {
 	last, _ := c.Store.Meta(ctx, store.MetaIntrusionLast)
 	now := time.Now()
 	redo := req == "" && c.redoAfterUpdate(ctx, last)
-	if req == "" && !redo && !intrusionDue(now, store.ParseTime(last), c.IntrusionEvery, c.IntrusionHour) {
+	at := c.intrusionRetryAt.Load()
+	retry := req == "" && at != 0 && !now.Before(time.Unix(0, at))
+	if req == "" && !redo && !retry && !intrusionDue(now, store.ParseTime(last), c.IntrusionEvery, c.IntrusionHour) {
 		return
 	}
 	if !c.intrusionBusy.CompareAndSwap(false, true) {
 		return
+	}
+	c.intrusionRetryAt.Store(0)
+	if retry {
+		slog.Info("contrôle d'intrusion refait : un contrôle n'avait pas abouti, la machine était trop chargée", "essai", c.intrusionRetries.Load())
 	}
 	if redo {
 		c.intrusionRedone = true
@@ -200,16 +217,14 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 	var held []notify.Event
 	defer func() { c.flushIntrusionAlerts(context.WithoutCancel(ctx), cfg, held, updated) }()
 	pause := cfg.pause
+	slow := false
+	defer func() { c.planRetry(slow) }()
 	for i, tg := range targets {
-		if ctx.Err() != nil {
+		if !pauseBefore(ctx, i, pause) {
 			return
 		}
-		if i > 0 && pause > 0 {
-			if err := intrusion.RealClock().Sleep(ctx, pause); err != nil {
-				return
-			}
-		}
-		ev, ok, first := c.closingPass(ctx, cfg, tg)
+		ev, ok, first, retry := c.closingPass(ctx, cfg, tg)
+		slow = slow || retry
 		switch {
 		case !ok:
 		case first || updated: // mise en route ou mise à jour : regroupées en fin de tour
@@ -223,9 +238,18 @@ func (c *Collector) runIntrusionWith(ctx context.Context, cfg intrusionConfig) {
 	}
 }
 
+// pauseBefore : la pause entre deux machines (aucune avant la première). Faux si le service
+// s'arrête.
+func pauseBefore(ctx context.Context, i int, pause time.Duration) bool {
+	if i > 0 && pause > 0 {
+		return intrusion.RealClock().Sleep(ctx, pause) == nil
+	}
+	return ctx.Err() == nil
+}
+
 // closingPass : intrusionPass, puis le lecteur est fermé (la racine d'un conteneur, ouverte le
 // temps du passage).
-func (c *Collector) closingPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first bool) {
+func (c *Collector) closingPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first, retry bool) {
 	if cl, closer := tg.Reader.(io.Closer); closer {
 		defer func() { _ = cl.Close() }()
 	}
@@ -254,7 +278,7 @@ func IntrusionPass(ctx context.Context, reader intrusion.Reader, checks []intrus
 	res := intrusion.Run(rctx, checks, env, budget)
 	rep := report.Intrusion{
 		StartedAt: started, FinishedAt: time.Now(), Ran: map[string]bool{}, Scopes: intrusion.Scopes(checks),
-		Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped, Incomplete: res.Incomplete,
+		Unreadable: res.Unreadable, Unavailable: res.Unavailable, Skipped: res.Skipped, Incomplete: res.Incomplete, Retry: res.Retry,
 		Files: res.Files, Bytes: res.Bytes, CPUms: (intrusion.ThreadCPU() - cpu0).Milliseconds(),
 		Observations: make([]report.IntrusionObs, len(res.Observations)),
 	}
@@ -282,7 +306,7 @@ func HostIntrusionPass(ctx context.Context, root string) report.Intrusion {
 
 // intrusionPass contrôle une machine et enregistre le passage. Il rend l'alerte du passage
 // (ok : il y en a une) et dit si c'était le premier passage de la machine (sa mise en route).
-func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first bool) {
+func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg IntrusionTarget) (ev notify.Event, ok, first, retry bool) {
 	wctx := context.WithoutCancel(ctx) // on enregistre ce qui a été fait même si l'arrêt est demandé
 	seen, err := c.Store.IntrusionRunSeen(wctx, tg.Node)
 	first = err == nil && !seen
@@ -299,6 +323,7 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 		// qui ont changé le sont, pour dire d'un écart quel paquet livre le fichier.
 		classify, err := c.Store.IntrusionClassify(wctx, tg.Node)
 		env.Classify(err == nil && classify)
+		env.WaitQuiet(c.scanQuiet)
 	})
 	rep.StartedAt = started
 	fresh, _, err := c.Store.RecordIntrusionPass(wctx, tg.Node, rep, time.Now())
@@ -309,7 +334,40 @@ func (c *Collector) intrusionPass(ctx context.Context, cfg intrusionConfig, tg I
 	slog.Info("contrôle d'intrusion", "machine", tg.Node, "contrôles", len(res.Ran), "impossibles", len(res.Unreadable), "indisponibles", len(res.Unavailable),
 		"fichiers", res.Files, "octets", res.Bytes, "durée", res.Elapsed.Round(time.Millisecond), "cpu", cpu.Round(time.Millisecond))
 	ev, ok = intrusionAlert(cfg, tg.Node, fresh, tg.On)
-	return ev, ok, first
+	return ev, ok, first, res.Retry
+}
+
+// scanQuiet attend, avant une lecture coûteuse du passage (journalctl), qu'une analyse en cours
+// rende la main, au plus scanQuietMax. Les deux dans le même service plafonné, la lecture, à la
+// priorité minimale, n'aurait presque plus de CPU ni de disque.
+func (c *Collector) scanQuiet(ctx context.Context) error {
+	if !c.scanning.Load() {
+		return nil
+	}
+	clock := intrusion.RealClock()
+	deadline := time.Now().Add(scanQuietMax)
+	for c.scanning.Load() && time.Now().Before(deadline) {
+		if err := clock.Sleep(ctx, scanQuietStep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// planRetry : un contrôle n'a pas abouti faute de temps (slow) : le passage est refait dans
+// intrusionRetryEvery, au plus intrusionRetryMax fois d'affilée. Un passage qui aboutit remet
+// le compte à zéro.
+func (c *Collector) planRetry(slow bool) {
+	switch {
+	case !slow:
+		c.intrusionRetries.Store(0)
+	case c.intrusionRetries.Add(1) <= intrusionRetryMax:
+		c.intrusionRetryAt.Store(time.Now().Add(intrusionRetryEvery).UnixNano())
+		slog.Info("contrôle d'intrusion : nouvel essai prévu, un contrôle n'a pas abouti faute de temps", "dans", intrusionRetryEvery)
+	default:
+		c.intrusionRetries.Store(0) // le passage suivant aura de nouveau ses essais
+		slog.Warn("contrôle d'intrusion : un contrôle n'aboutit toujours pas faute de temps, prochain essai au passage suivant")
+	}
 }
 
 // remoteIntrusionAlerts envoie les alertes des passages reçus des secondaires : le serveur du

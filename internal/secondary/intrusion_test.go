@@ -185,3 +185,46 @@ func TestSecondaryIntrusionRedoneAfterUpdate(t *testing.T) {
 		t.Fatalf("fichier du dernier passage : %q", b)
 	}
 }
+
+// Un contrôle arrêté faute de temps (machine chargée) : le passage, envoyé, est refait dans
+// IntrusionSoon, au plus IntrusionSoonMax fois d'affilée, et non le lendemain.
+func TestSecondaryIntrusionSlowRetriedSoon(t *testing.T) {
+	ctx := context.Background()
+	p := startPrimary(t)
+	var hosts atomic.Int32
+	a := newAgent(t, p, 0, &hosts, npm)
+	var passes atomic.Int32
+	var slow atomic.Bool
+	slow.Store(true)
+	a.Intrusion = &IntrusionPlan{Every: 24 * time.Hour, Hour: 3, LastPath: filepath.Join(t.TempDir(), "intrusion-last"), Pass: func(context.Context) report.Intrusion {
+		passes.Add(1)
+		return report.Intrusion{Ran: map[string]bool{"comptes": true}, Retry: slow.Load()}
+	}}
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	for i := 1; i <= IntrusionSoonMax; i++ {
+		if d := time.Until(a.Intrusion.soonAt); d < IntrusionSoon-time.Minute || d > IntrusionSoon {
+			t.Fatalf("essai %d dans %s, attendu %s", i, d, IntrusionSoon)
+		}
+		a.intrusionTick(ctx) // pas encore l'heure
+		waitIdle(t, a.Intrusion)
+		if n := passes.Load(); n != int32(i) {
+			t.Fatalf("essai %d lancé avant l'heure", i)
+		}
+		a.Intrusion.soonAt, a.Intrusion.retryAt = time.Now().Add(-time.Second), time.Now().Add(-time.Second)
+		a.intrusionTick(ctx)
+		waitIdle(t, a.Intrusion)
+		if n := passes.Load(); n != int32(i+1) {
+			t.Fatalf("essai %d : %d passages", i, n)
+		}
+	}
+	if !a.Intrusion.soonAt.IsZero() {
+		t.Fatal("au-delà de IntrusionSoonMax essais : le passage du lendemain")
+	}
+	a.Intrusion.retryAt = time.Time{}
+	a.intrusionTick(ctx)
+	waitIdle(t, a.Intrusion)
+	if n := passes.Load(); n != IntrusionSoonMax+1 {
+		t.Fatalf("%d passages : le suivant attend son heure", n)
+	}
+}

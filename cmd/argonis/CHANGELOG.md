@@ -1,5 +1,25 @@
 # Changelog — Argonis (serveur)
 
+## [0.22.0] - 2026-12-22
+
+### Nouveautés
+
+- Une faille du système compte une seule fois : un avis groupé (`USN-…`, `DSA-…`, `LSN-…`) dont les CVE sont déjà suivies n'est plus un constat de plus, il est cité sur chacune d'elles. Les notices de correctif à chaud du noyau d'Ubuntu ne sont plus des failles, et l'état du noyau dit quand Livepatch est actif. Les compteurs des machines Ubuntu et Debian baissent en conséquence, sans que l'historique y voie des corrections.
+- Une faille ne devient plus « exploitée en vrai » parce que son avis partage la CVE d'un autre logiciel (l'avis Go d'une réimplémentation de Brotli et le décodeur C de Google) : le constat dit « exploitation héritée de l'alias, autre implémentation » et n'est plus urgent pour cette raison. Une décision de suivi peut aussi se poser partout à la fois, tous projets confondus.
+- Kubernetes : les applications publiées par la Gateway API (HTTPRoute, GRPCRoute, TLSRoute, TCPRoute) ou par une IngressRoute de Traefik sont vues comme exposées, avec la route et la Gateway en preuve, et leur contrôleur aussi, même derrière un répartiteur extérieur au cluster. L'annotation `argonis.io/exposition` d'une Gateway tranche ; un droit de lecture manquant est dit.
+- Historique dit pourquoi : une ligne par cause (noyau, image, dépendance) dépliable sur ses failles, l'explication des pics, les gestes accomplis, les PR et les intrusions, une recherche et des filtres, des courbes sur 30 et 90 jours, le délai de correction par gravité, un export CSV et JSON, et une frise sur chaque faille et chaque cible. Il prend la place de Failles dans la navigation ; Failles reste dans la palette et derrière chaque lien.
+- L'historique ne prend plus une cible ajoutée pour des milliers de failles nouvelles : sa première analyse, ou son retour, est un seul événement « cible ajoutée (N failles) ». Une cible dont l'inventaire arrive pendant une analyse attend la suivante, et les failles qu'une nouvelle version d'Argonis reconnaît sont comptées à part. Chaque nouvelle dit sa cause : nouvel avis, ou paquet installé ou changé. L'API dit l'unité de chaque compteur.
+- Intrusions : une règle acceptée avec sa justification entre dans la référence et quitte la liste.
+
+  - Le signal d'une règle absolue (une clé SSH sur un compte de service, par exemple) s'accepte d'un bouton, justification obligatoire. Il sort alors des signaux et du badge de l'onglet, et se retrouve sous « éléments acceptés », avec qui, quand et pourquoi, et un bouton pour le retirer. Les règles déjà acceptées avant cette version suivent.
+  - L'acceptation tombe si l'élément change (options de la clé, commande forcée ou `restrict` retirés, contenu d'un fichier, gravité) ou s'il revient après avoir disparu. Le signal rouvert rappelle la justification et l'état d'avant.
+  - Le même élément signalé sur plusieurs machines se justifie en une fois.
+  - Le badge de l'onglet et le tiroir d'alertes ne comptent plus que les signaux ouverts ou en cours, comme la page.
+  - API : `accepted`, `accepted_at`, `decided_by` et `same_on` dans `GET /api/v1/intrusion`, `everywhere` dans le triage.
+- « À fusionner maintenant » ne propose plus de montée majeure ni de changement de série, même quand le CI de la PR est vert : elles vont dans « À préparer », avec la mention « majeure » et le lien vers les notes de version. Quand la série en cours a une version plus récente, c'est elle qui est proposée. Une PR n'est prête que si elle corrige une faille qui vous concerne, le reste est de l'entretien. Elasticsearch passe avant Kibana. L'API et le MCP disent l'ampleur de chaque montée (`leap`, `prepare`, `wait_for`).
+- **Assistant IA (MCP) :** des réponses qui se lisent d'un trait, même sur une grande flotte. La vue d'ensemble compte les cibles et les liste par pages sur demande ; les constats réunissent les versions d'un même paquet et coupent les longues listes de CVE avec leur total ; un signal d'intrusion clos ne répète plus ses étapes. Dans Argonis Desktop, l'historique vient par cause et se filtre, et les réglages se lisent par section. Un correctif publié mais pas installé se lit `fix_available`, et un cluster Kubernetes sans nom porte celui de sa première machine.
+- Kubernetes : un objet posé par un opérateur (ECK, CloudNativePG, Strimzi…) se met à jour par la ressource dont il vient, que le geste nomme. `kubectl set image` n'est plus proposé pour lui, ni pour une image qu'un de vos dépôts déclare. Flux et Argo CD sont reconnus sur cette ressource. Avec le chart Helm, mettez-le à jour pour accorder la lecture de ces ressources.
+
 ## [0.21.1] - 2026-12-22
 
 ### Corrections

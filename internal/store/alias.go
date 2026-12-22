@@ -87,6 +87,11 @@ func (s *Store) readAliases(ctx context.Context, pending map[string]*aliasInfo) 
 	}); err != nil {
 		return nil, err
 	}
+	// Le texte d'un avis ne sert qu'à juger un paquet qui n'est pas d'une distribution.
+	ids = slices.DeleteFunc(ids, func(id any) bool {
+		k, ok := id.(string)
+		return !ok || !pending[k].judged()
+	})
 	details, err := s.pairs(ctx, `SELECT id, substr(details, 1, 4000) FROM vulns WHERE id IN `, ids)
 	if err != nil {
 		return nil, err
@@ -119,9 +124,19 @@ func (s *Store) eachIn(ctx context.Context, q string, ids []any, row func(*sql.R
 	return nil
 }
 
+// judged : l'avis a des paquets, et aucun dont l'exploitation est gardée d'office.
+func (p *aliasInfo) judged() bool {
+	return len(p.packages) > 0 && !slices.ContainsFunc(p.packages, followsUpstream)
+}
+
+// followsUpstream : l'avis d'un paquet de distribution suit la CVE de l'amont.
+func followsUpstream(k PkgKey) bool {
+	return osEcosystem(k.Ecosystem) || k.Ecosystem == "" || k.Ecosystem == "Bitnami"
+}
+
 // foreign : la CVE vise un autre projet que tous les paquets de l'avis.
 func (p *aliasInfo) foreign(v *vulnRow, h exploitHit, nist string) bool {
-	if len(p.packages) == 0 {
+	if !p.judged() {
 		return false
 	}
 	text := prose(v.summary + " " + p.details)
@@ -132,7 +147,7 @@ func (p *aliasInfo) foreign(v *vulnRow, h exploitHit, nist string) bool {
 // foreignPackage : rien ne relie ce paquet au produit que vise la CVE, ou tout dit que c'en est une
 // autre implémentation.
 func foreignPackage(k PkgKey, h exploitHit, text, nist string, own bool) bool {
-	if osEcosystem(k.Ecosystem) || k.Ecosystem == "" || k.Ecosystem == "Bitnami" {
+	if followsUpstream(k) {
 		return false
 	}
 	owner, repo := codeHost(k.Name)
@@ -206,10 +221,12 @@ var genericWords = map[string]bool{
 	"prior": true, "before": true, "core": true, "web": true, "data": true, "http": true, "https": true, "memory": true, "heap": true,
 }
 
+func notWord(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+
 // words : les mots d'un nom qui désignent quelque chose, en minuscules, sans doublon.
 func words(s string) []string {
 	var out []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), notWord) {
 		if len(w) >= 3 && !genericWords[w] && !slices.Contains(out, w) {
 			out = append(out, w)
 		}
@@ -239,11 +256,25 @@ func related(a, b []string) bool {
 // prose : le texte sans ses chemins ni ses adresses : un lien vers github.com/google/… ne dit pas
 // que le paquet vient de Google.
 func prose(s string) string {
-	return strings.Join(slices.DeleteFunc(strings.Fields(strings.ToLower(s)), func(w string) bool { return strings.Contains(w, "/") }), " ")
+	var b strings.Builder
+	for w := range strings.FieldsSeq(strings.ToLower(s)) {
+		if !strings.Contains(w, "/") {
+			b.WriteString(w)
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
 }
 
-// mentions : le texte cite l'un de ces mots.
+// mentions : le texte (prose, en minuscules) cite l'un de ces mots (rendus par words).
 func mentions(text string, ws []string) bool {
-	in := words(text)
-	return slices.ContainsFunc(ws, func(w string) bool { return slices.Contains(in, w) })
+	if len(ws) == 0 {
+		return false
+	}
+	for w := range strings.FieldsFuncSeq(text, notWord) {
+		if slices.Contains(ws, w) {
+			return true
+		}
+	}
+	return false
 }

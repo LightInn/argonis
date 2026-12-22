@@ -327,7 +327,7 @@ La navigation est un dock flottant en bas de l’écran, en verre dépoli doux. 
 | --- | --- | --- |
 | Taille | 660 × 64 px, centré, 24 px du bas | 356 × 64 px, 16 px du bas |
 | Rayon dock / item | 22 / 15 px | 24 / 18 px |
-| Items | Logo · Aperçu, Failles, Correctifs, Projets · Réglages (icône), ⌘K, Alertes | Aperçu, Failles, Correctifs, Réglages |
+| Items | Logo · Aperçu, À faire, Historique, Projets · ⌘K, Alertes, Réglages | Aperçu, À faire, Historique, Réglages, Plus |
 | Item | 48 px de haut, icône 14 + libellé 13 px | 52 px de haut, icône 16 au-dessus du libellé 11 px |
 
 ```css

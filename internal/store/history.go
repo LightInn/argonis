@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"regexp"
@@ -54,6 +55,8 @@ CREATE TABLE IF NOT EXISTS history_events (
 	opened_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS history_events_at ON history_events(at);
+CREATE INDEX IF NOT EXISTS history_events_target ON history_events(target_id);
+CREATE INDEX IF NOT EXISTS history_events_vuln ON history_events(vuln_id);
 CREATE TABLE IF NOT EXISTS history_daily (
 	day TEXT PRIMARY KEY,
 	open INTEGER NOT NULL,
@@ -77,28 +80,15 @@ const (
 	EventTriage    = "triage"    // décision humaine (lue dans triage_log)
 )
 
-// EventLabel donne le libellé d'un genre d'événement.
-func EventLabel(kind string) string {
-	switch kind {
-	case EventNew:
-		return "nouvelle"
-	case EventFixed:
-		return "corrigée"
-	case EventRemoved:
-		return "paquet retiré"
-	case EventGone:
-		return "cible retirée"
-	case EventWithdrawn:
-		return "avis révisé"
-	case EventTriage:
-		return "décision"
-	case EventAdded:
-		return "cible ajoutée"
-	case EventWidened:
-		return "détection élargie"
-	}
-	return kind
+var eventLabels = map[string]string{
+	EventNew: "nouvelle", EventFixed: "corrigée", EventRemoved: "paquet retiré", EventGone: "cible retirée", EventWithdrawn: "avis révisé",
+	EventTriage: "décision", EventAdded: "cible ajoutée", EventWidened: "détection élargie", EventSeen: "vue",
+	EventActionDone: "geste accompli", EventPROpened: "PR ouverte", EventPRMerged: "PR fusionnée", EventIntrusion: "signal d'intrusion",
+	EventIntrusionDecision: "décision d'intrusion", EventArgonis: "Argonis mis à jour", EventScanFailed: "analyse en échec",
 }
+
+// EventLabel donne le libellé d'un genre d'événement.
+func EventLabel(kind string) string { return cmp.Or(eventLabels[kind], kind) }
 
 // Resolves dit si l'événement fait disparaître une faille.
 func Resolves(kind string) bool {
@@ -165,6 +155,7 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 			return err
 		}
 	}
+	h.fixed = map[[2]string]bool{}
 	gone, opened := h.planGone()
 	if err := h.restoreOpened(ctx, s, opened); err != nil {
 		return err
@@ -176,6 +167,9 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 	ops := h.plan(gone, opened)
 	h.addedTargets()
 	if err := s.batched(ctx, len(ops), func(tx *sql.Tx, i int) error { return h.apply(ctx, tx, ops[i]) }); err != nil {
+		return err
+	}
+	if err := s.recordActions(ctx, h, sn); err != nil {
 		return err
 	}
 	return s.tx(ctx, func(tx *sql.Tx) error {
@@ -203,12 +197,13 @@ type historyRun struct {
 	first     bool                   // toute première analyse : on retient l'état sans rien inscrire
 
 	// Voir history_targets.go.
-	known             map[string]string // cible suivie → date de sa disparition ("" : présente)
-	stable            map[string]bool   // les mêmes, sous leur nom stable
-	analysed, waiting map[string]bool   // cibles présentes : rapprochées, ou en attente de l'être
-	version           string            // d'Argonis, au dernier rapprochement
-	upgraded          bool              // elle a changé depuis le passage précédent
-	last              time.Time         // passage précédent
+	known             map[string]string  // cible suivie → date de sa disparition ("" : présente)
+	stable            map[string]bool    // les mêmes, sous leur nom stable
+	analysed, waiting map[string]bool    // cibles présentes : rapprochées, ou en attente de l'être
+	version, before   string             // d'Argonis, au dernier rapprochement et au passage précédent
+	fixed             map[[2]string]bool // cible, faille : corrigées à ce passage
+	upgraded          bool               // elle a changé depuis le passage précédent
+	last              time.Time          // passage précédent
 	tallies           map[[2]string]*tally
 	versions          map[[4]string]bool
 }
@@ -226,7 +221,7 @@ func (h *historyRun) current(sn *snapshot) {
 			return
 		}
 		h.cur[k] = &historyRow{
-			historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
+			historyKey: k, version: f.Version, name: cmpName(f), project: cmp.Or(f.Project, f.CoolifyProject), severity: f.Severity,
 			relevance: f.Relevance, priority: f.Priority, kev: f.KEV, published: f.Published,
 		}
 		if !f.Dismissed() {
@@ -334,6 +329,9 @@ func (h *historyRun) planGone() (ops []historyOp, opened map[historyKey]string) 
 			}
 		} else if !h.first && !h.folded[foldKey{k.eco, k.pkg, k.vuln}] {
 			op.event, op.to = h.whyGone(k, r)
+			if op.event == EventFixed || op.event == EventRemoved {
+				h.fixed[[2]string{k.target, k.vuln}] = true
+			}
 		}
 		ops = append(ops, op)
 	}
@@ -457,8 +455,16 @@ type HistoryFilter struct {
 	Noise    bool      // bruit compris (par défaut : pertinentes seulement ; les décisions toujours)
 	TargetID string
 	VulnID   string // une seule faille (ses apparitions, disparitions et décisions)
-	Offset   int
-	Limit    int
+	Query    string // cherché dans la faille (et ses CVE), le paquet, la cible, le projet, la justification
+	Severity string
+	KEV      bool   // exploitées en vrai seulement
+	Node     string // machine
+	Project  string
+	Package  string // un paquet précis
+	// Of : les événements réunis dans une entrée du journal (HistoryJournal), et eux seuls.
+	Of     *HistoryGroup
+	Offset int
+	Limit  int
 
 	only string // cibles du périmètre (tableau JSON), "" : toutes
 }
@@ -475,30 +481,43 @@ func (s *Store) History(ctx context.Context, sc Scope, f HistoryFilter) ([]Histo
 	if in != nil {
 		f.only = idList(in)
 	}
-	limit := f.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	since, until := "", "9999"
+	return s.historyIn(ctx, f)
+}
+
+// span : la période, en bornes comparables à la colonne at.
+func (f *HistoryFilter) span() (since, until string) {
+	until = "9999"
 	if !f.Since.IsZero() {
 		since = f.Since.UTC().Format(time.RFC3339)
 	}
 	if !f.Until.IsZero() {
 		until = f.Until.UTC().Format(time.RFC3339)
 	}
+	return since, until
+}
+
+// historyIn est History pour un filtre qui porte déjà son périmètre.
+func (s *Store) historyIn(ctx context.Context, f HistoryFilter) ([]HistoryEvent, bool, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 100
+	}
 	var q []string
 	var args []any
 	if kinds := historyKinds(f.Kind); len(kinds) > 0 {
-		cond, a := eventsQuery(f, kinds, since, until)
+		cond, a := eventsQuery(f, kinds)
 		q, args = append(q, cond), append(args, a...)
 	}
-	if f.Kind == "" || f.Kind == EventTriage {
-		cond, a := triageQuery(f, since, until)
+	if (f.Kind == "" || f.Kind == EventTriage) && f.Severity == "" && !f.KEV && f.Package == "" {
+		cond, a := triageQuery(f)
 		q, args = append(q, cond), append(args, a...)
+	}
+	if len(q) == 0 {
+		return nil, false, nil
 	}
 	args = append(args, limit+1, f.Offset)
 	var out []HistoryEvent
-	err = s.each(ctx, strings.Join(q, " UNION ALL ")+` ORDER BY 1 DESC LIMIT ? OFFSET ?`, func(r *sql.Rows) error {
+	err := s.each(ctx, strings.Join(q, " UNION ALL ")+` ORDER BY 1 DESC LIMIT ? OFFSET ?`, func(r *sql.Rows) error {
 		var e HistoryEvent
 		var at, opened string
 		if err := r.Scan(&at, &e.Kind, &e.TargetID, &e.TargetName, &e.Project, &e.VulnID, &e.Package, &e.Version, &e.ToVersion,
@@ -529,64 +548,100 @@ func historyKinds(kind string) []string {
 		return []string{EventNew, EventAdded, EventWidened}
 	case KindResolved:
 		return []string{EventFixed, EventRemoved, EventGone, EventWithdrawn}
-	case EventTriage:
+	case EventTriage, KindOther:
 		return nil
 	}
 	return []string{kind}
 }
 
 // eventsQuery : les failles apparues et disparues de la période.
-func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, []any) {
-	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note, '' AS action_id, '' AS action_title, cause, count, count_relevant
-		FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
+func eventsQuery(f HistoryFilter, kinds []string) (string, []any) {
+	where, args := f.eventsWhere(kinds)
+	return `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note, '' AS action_id, '' AS action_title, cause, count, count_relevant
+		FROM history_events WHERE ` + where, args
+}
+
+// inCVE : la faille est l'une de celles dont une CVE contient le motif (une fiche GHSA ou d'une
+// distribution se cherche par son numéro CVE).
+const inCVE = `vuln_id IN (SELECT vuln_id FROM vuln_cves WHERE cve LIKE ? ESCAPE '\')`
+
+// eventsWhere : le filtre, sur les colonnes de history_events.
+func (f *HistoryFilter) eventsWhere(kinds []string) (string, []any) {
+	since, until := f.span()
+	cond := `kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
 	args := make([]any, 0, len(kinds)+4)
 	for _, k := range kinds {
 		args = append(args, k)
 	}
 	args = append(args, since, until)
-	if !f.Noise {
-		cond += ` AND relevance = ?`
-		args = append(args, relevance.Relevant)
+	add := func(ok bool, c string, a ...any) {
+		if ok {
+			cond += ` AND ` + c
+			args = append(args, a...)
+		}
 	}
-	if f.TargetID != "" {
-		cond += ` AND target_id = ?`
-		args = append(args, f.TargetID)
+	add(!f.Noise, `relevance = ?`, relevance.Relevant)
+	add(f.TargetID != "", `target_id = ?`, f.TargetID)
+	add(f.VulnID != "", `vuln_id = ?`, f.VulnID)
+	add(f.Severity != "", `severity = ?`, f.Severity)
+	add(f.KEV, `kev = 1`)
+	add(f.Package != "", `package = ?`, f.Package)
+	add(f.Project != "", `project = ?`, f.Project)
+	add(f.Node != "", `substr(target_id, 1, length(?)) = ?`, f.Node+"/", f.Node+"/")
+	add(f.only != "", `target_id IN (SELECT value FROM json_each(?))`, f.only)
+	if g := f.Of; g != nil {
+		add(true, `at = ? AND kind = ? AND cause = ?`, ts(g.At), g.Kind, g.Cause)
+		add(g.TargetID != "", `target_id = ?`, g.TargetID)
+		add(g.Package != "", `package = ? AND version = ? AND to_version = ?`, g.Package, g.Version, g.ToVersion)
+		// Le noyau d'une machine a sa propre entrée.
+		add(g.Package == "" && g.Kind != EventGone && strings.HasSuffix(g.TargetID, "/"+KindHost), `NOT (package = 'linux' OR package LIKE 'linux-%' AND package NOT LIKE 'linux-firmware%')`)
 	}
-	if f.VulnID != "" {
-		cond += ` AND vuln_id = ?`
-		args = append(args, f.VulnID)
-	}
-	if f.only != "" {
-		cond += ` AND target_id IN (SELECT value FROM json_each(?))`
-		args = append(args, f.only)
+	if f.Query != "" {
+		p := likeAny(f.Query)
+		add(true, `(vuln_id LIKE ? ESCAPE '\' OR package LIKE ? ESCAPE '\' OR target_name LIKE ? ESCAPE '\' OR target_id LIKE ? ESCAPE '\' OR project LIKE ? ESCAPE '\' OR `+inCVE+`)`, p, p, p, p, p, p)
 	}
 	return cond, args
 }
 
+// triageProject : le projet de la cible d'une décision, écrit comme sur les autres événements.
+const triageProject = `COALESCE((SELECT o.project FROM history_open o WHERE o.target_id = l.target_id LIMIT 1), NULLIF(t.coolify_project, ''), t.project, '')`
+
 // triageQuery : les décisions de suivi de la période.
-func triageQuery(f HistoryFilter, since, until string) (string, []any) {
-	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', '', '', 0, 0
+func triageQuery(f HistoryFilter) (string, []any) {
+	since, until := f.span()
+	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), ` + triageProject + `, l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', '', '', 0, 0
 		FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
 	args := []any{since, until}
-	if f.VulnID != "" {
-		cond += ` AND l.vuln_id = ?`
-		args = append(args, f.VulnID)
-	}
-	if f.only != "" {
-		cond += ` AND l.target_id IN (SELECT value FROM json_each(?))`
-		args = append(args, f.only)
-	}
-	if f.TargetID != "" || f.VulnID != "" || f.only != "" {
-		if f.TargetID != "" {
-			cond += ` AND l.target_id = ?`
-			args = append(args, f.TargetID)
+	fleet := true // aucun filtre par cible ni par faille
+	add := func(ok bool, c string, a ...any) {
+		if ok {
+			cond += ` AND ` + c
+			args = append(args, a...)
+			fleet = false
 		}
+	}
+	add(f.VulnID != "", `l.vuln_id = ?`, f.VulnID)
+	add(f.only != "", `l.target_id IN (SELECT value FROM json_each(?))`, f.only)
+	add(f.TargetID != "", `l.target_id = ?`, f.TargetID)
+	add(f.Project != "", triageProject+` = ?`, f.Project)
+	add(f.Node != "", `substr(l.target_id, 1, length(?)) = ?`, f.Node+"/", f.Node+"/")
+	p := likeAny(f.Query)
+	if f.Query != "" {
+		cond += ` AND (l.vuln_id LIKE ? ESCAPE '\' OR l.target_id LIKE ? ESCAPE '\' OR t.name LIKE ? ESCAPE '\' OR t.coolify_name LIKE ? ESCAPE '\' OR ` + triageProject + ` LIKE ? ESCAPE '\' OR l.note LIKE ? ESCAPE '\' OR l.` + inCVE + `)`
+		args = append(args, p, p, p, p, p, p, p)
+	}
+	if !fleet {
 		return cond, args
 	}
 	// Les décisions sur un geste entier, qui n'appartiennent à aucune cible.
 	cond += ` UNION ALL SELECT at, 'triage', '', '', '', '', '', '', '', '', 0, '', 0, '', status, note, action_id, title, '', 0, 0
 		FROM action_decision_log WHERE at >= ? AND at < ?`
-	return cond, append(args, since, until)
+	args = append(args, since, until)
+	if f.Query != "" {
+		cond += ` AND (title LIKE ? ESCAPE '\' OR note LIKE ? ESCAPE '\')`
+		args = append(args, p, p)
+	}
+	return cond, args
 }
 
 // HistoryDay résume une journée.

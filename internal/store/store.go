@@ -222,7 +222,7 @@ func open(ctx context.Context, path string, wait *patience) (*Store, error) {
 // quelque chose à faire, et une étape refusée faute de verrou n'a rien écrit : la relancer
 // est sans risque.
 func prepareDB(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+exposureDecisionSchema+intrusionSchema+intrusionQueueSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+historyTargetsSchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+kubeCoverageSchema+scanSourcesSchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+exposureDecisionSchema+intrusionSchema+intrusionQueueSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+historyTargetsSchema+historyLogSchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+kubeCoverageSchema+scanSourcesSchema+genSchema()); err != nil {
 		return fmt.Errorf("store: création du schéma: %w", err)
 	}
 	if err := seedGen(ctx, db); err != nil {

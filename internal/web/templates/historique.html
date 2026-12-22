@@ -6,58 +6,89 @@
   {{if .Stats.Since.IsZero}}<h1>Le suivi commence bientôt</h1>
   <p class="hero-sub">Argonis retiendra les failles présentes à la prochaine analyse complète, puis notera celles qui partent et celles qui arrivent.</p>
   {{else}}<h1>{{if gt $net 0}}<em class="ok">{{$net}}</em> {{plural $net "faille de moins" "failles de moins"}}{{else if lt $net 0}}<em>{{sub 0 $net}}</em> {{plural (sub 0 $net) "faille de plus" "failles de plus"}}{{else}}Autant de failles qu'avant{{end}} <span class="quiet">en 7 jours</span></h1>
-  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}{{if $w.Urgent}} dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}, {{count $w.New "nouvelle" "nouvelles"}}{{if $w.Known}} ({{$w.Known}} de plus venues avec {{if $w.Added}}{{count $w.Added "cible ajoutée" "cibles ajoutées"}}{{else}}la mise à jour d'Argonis{{end}}){{end}}{{if $w.Triaged}}, {{count $w.Triaged "décision" "décisions"}}{{end}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
+  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}{{if $w.Urgent}} dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}, {{count $w.New "nouvelle" "nouvelles"}}{{if $w.Known}} ({{count $w.Known "de plus venue" "de plus venues"}} avec {{if $w.Added}}{{count $w.Added "cible ajoutée" "cibles ajoutées"}}{{else}}la mise à jour d'Argonis{{end}}){{end}}{{if $w.Triaged}}, {{count $w.Triaged "décision" "décisions"}}{{end}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
 </header>
 
 
 {{if not .Stats.Since.IsZero}}
+<div class="board history-board">
+<section class="card span-4" aria-labelledby="wk-t">
+  <header class="card-head"><h2 id="wk-t">Cette semaine</h2></header>
+  <dl class="week">
+    <div><dt>arrivées</dt><dd>{{$w.New}}</dd></div>
+    <div><dt>traitées</dt><dd>{{$w.Resolved}}{{if $w.Fixed}} <span>dont {{$w.Fixed}} par une mise à jour</span>{{end}}</dd></div>
+    <div><dt>urgentes depuis plus de {{.Old.Days}} jours</dt><dd{{if .Old.Vulns}} class="err-text"{{end}}>{{.Old.Vulns}}{{if .Old.Vulns}} <span>sur {{count .Old.Targets "cible" "cibles"}}, la plus ancienne du {{date .Old.Oldest}}</span>{{end}}</dd></div>
+  </dl>
+  {{if .Old.Vulns}}<p class="foot-note">{{range $i, $v := .Old.Examples}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{if gt .Old.Vulns (len .Old.Examples)}} et {{sub .Old.Vulns (len .Old.Examples)}} {{plural (sub .Old.Vulns (len .Old.Examples)) "autre" "autres"}}{{end}} : <a href="/correctifs">voir quoi faire</a>.</p>{{end}}
+</section>
+<section class="card span-8" aria-labelledby="cu-t">
+  <header class="card-head"><h2 id="cu-t">Dans le temps</h2><nav class="seg" aria-label="Durée des courbes"><a href="{{.With "courbe" ""}}"{{if eq .Days ""}} class="on" aria-current="true"{{end}}>30 jours</a><a href="{{.With "courbe" "90"}}"{{if eq .Days "90"}} class="on" aria-current="true"{{end}}>90 jours</a></nav></header>
+  {{if .Folder}}<p class="card-empty">Le relevé de chaque soir compte toute la flotte : pas de courbe pour un seul dossier.</p>
+  {{else if .Curve.Ready}}{{with .Curve}}<div class="curves">
+    <figure><figcaption>pertinentes <b>{{.NowRelevant}}</b></figcaption><canvas data-meta="{{.Relevant}}" role="img" aria-label="Failles pertinentes chaque soir : de {{.WasRelevant}} à {{.NowRelevant}}."></canvas></figure>
+    <figure><figcaption>urgentes <b>{{.NowUrgent}}</b></figcaption><canvas data-meta="{{.Urgent}}" role="img" aria-label="Failles urgentes chaque soir : de {{.WasUrgent}} à {{.NowUrgent}}."></canvas></figure>
+    <figure><figcaption>exploitées en vrai <b>{{.NowKEV}}</b></figcaption><canvas data-meta="{{.KEV}}" role="img" aria-label="Failles exploitées en vrai chaque soir : de {{.WasKEV}} à {{.NowKEV}}."></canvas></figure>
+  </div>{{end}}
+  {{else}}<p class="card-empty">Les courbes apparaissent après deux jours de suivi.</p>{{end}}
+  {{if .Delays}}<p class="foot-note">Délai médian de correction : {{range $i, $x := .Delays}}{{if $i}} · {{end}}<span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span> {{days .Median}}{{end}}.</p>{{end}}
+</section>
+</div>
 <section class="card frieze deco" aria-labelledby="fr-t">
   <header class="card-head"><h2 id="fr-t">30 jours</h2><span class="cap">un jour : son journal</span></header>
   <canvas class="meta-frieze" data-meta="{{.Frieze}}" role="img" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
   <p class="legend"><i class="sw sw-res"></i>traitées <i class="sw s4"></i><i class="sw s3"></i><i class="sw s2"></i>nouvelles, à la couleur de la plus grave</p>
 </section>
-{{end}}
 
-{{if not .Stats.Since.IsZero}}<section id="journal">
-<h2 class="section">Journal</h2>
+<section id="journal">
+<h2 class="section">Journal <span class="cap">exporter en <a href="{{.Export "csv" ""}}" download>CSV</a>, <a href="{{.Export "csv" ";"}}" download>CSV pour Excel</a> ou <a href="{{.Export "json" ""}}" download>JSON</a></span></h2>
 <div class="filters">
   <nav class="seg" aria-label="Genre">
     <a href="{{.With "kind" ""}}"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tout</a>
     <a href="{{.With "kind" "resolved"}}"{{if eq .Kind "resolved"}} class="on" aria-current="true"{{end}}>Traitées</a>
     <a href="{{.With "kind" "new"}}"{{if eq .Kind "new"}} class="on" aria-current="true"{{end}}>Nouvelles</a>
     <a href="{{.With "kind" "triage"}}"{{if eq .Kind "triage"}} class="on" aria-current="true"{{end}}>Décisions</a>
+    <a href="{{.With "kind" "other"}}"{{if eq .Kind "other"}} class="on" aria-current="true"{{end}} title="Gestes accomplis, PR ouvertes et fusionnées, signaux d'intrusion, versions d'Argonis">Autres</a>
   </nav>
   <nav class="seg" aria-label="Période">
     {{range $p := periods}}<a href="{{$.With "period" $p.Value}}"{{if eq $.Period $p.Value}} class="on" aria-current="true"{{end}}>{{$p.Label}}</a>{{end}}
   </nav>
   {{if not .Day.IsZero}}<span class="chip">{{dayLabel .Day}} <a href="{{.With "period" "7"}}" aria-label="Revenir aux 7 derniers jours">×</a></span>{{end}}
   {{if .Target}}<span class="chip">cible <code>{{.Target}}</code> <a href="{{.With "target" ""}}" aria-label="Toutes les cibles">×</a></span>{{end}}
+  {{if .Package}}<span class="chip">paquet <code>{{.Package}}</code> <a href="{{.With "package" ""}}" aria-label="Tous les paquets">×</a></span>{{end}}
   <a class="switch{{if .Noise}} on{{end}}" role="switch" aria-checked="{{if .Noise}}true{{else}}false{{end}}" href="{{if .Noise}}{{.With "noise" ""}}{{else}}{{.With "noise" "1"}}{{end}}" title="Montrer aussi les failles probablement hors d'atteinte ou non utilisées"><i></i>bruit compris</a>
 </div>
+<form class="filters" action="/historique#journal" method="get" role="search" aria-label="Chercher dans le journal">
+  {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}{{if .Period}}<input type="hidden" name="period" value="{{.Period}}">{{end}}{{if not .Day.IsZero}}<input type="hidden" name="day" value="{{.Day.Format "2006-01-02"}}">{{end}}
+  {{if .Noise}}<input type="hidden" name="noise" value="1">{{end}}{{if .Target}}<input type="hidden" name="target" value="{{.Target}}">{{end}}{{if .Package}}<input type="hidden" name="package" value="{{.Package}}">{{end}}{{if .Days}}<input type="hidden" name="courbe" value="{{.Days}}">{{end}}
+  <input type="search" name="q" value="{{.Query}}" placeholder="CVE, paquet, cible, projet…" aria-label="Chercher dans le journal">
+  <select name="severity" aria-label="Sévérité"><option value="">Toutes sévérités</option>{{$cur := .Severity}}{{range severities}}<option value="{{lower .}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}</select>
+  {{if gt (len .Nodes) 1}}<select name="node" aria-label="Machine"><option value="">Toutes les machines</option>{{$cur := .Node}}{{range .Nodes}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  {{if .Projects}}<select name="project" aria-label="Projet"><option value="">Tous les projets</option>{{$cur := .Project}}{{range .Projects}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+  {{if .Folders}}<select name="dossier" aria-label="Dossier"><option value="">Tous les dossiers</option>{{$cur := .Folder}}{{range .Folders}}<option value="{{.Name}}" {{if eq .Name $cur}}selected{{end}}>{{folderLabel .Name}}</option>{{end}}</select>{{end}}
+  <label><input type="checkbox" name="kev" value="1" {{if .KEV}}checked{{end}}> exploitées</label>
+  <button class="btn secondary">Filtrer</button>{{if .Filtered}} <a class="small" href="{{.Cleared}}">Tout effacer</a>{{end}}
+</form>
 {{if .Groups}}
 <div class="days">
 {{range $i, $g := .Groups}}<details class="fold day"{{if eq $i 0}} open{{end}}>
-  <summary>{{dayLabel .Day}} <span class="cap">{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}{{if not (or .Fixed .New)}}{{count (len .Events) "événement" "événements"}}{{end}}</span></summary>
-  <table class="history"><tbody>
-  {{range $j, $e := .Events}}{{if lt $j 12}}{{template "histrow" $e}}{{end}}{{end}}
-  </tbody></table>
-  {{if gt (len .Events) 12}}<details class="ev-more"><summary class="small">Les {{sub (len .Events) 12}} autres événements du jour</summary>
-  <table class="history"><tbody>{{range $j, $e := .Events}}{{if ge $j 12}}{{template "histrow" $e}}{{end}}{{end}}</tbody></table></details>{{end}}
+  <summary>{{dayLabel .Day}} <span class="cap">{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}{{if not (or .Fixed .New)}}{{count (len .Entries) "événement" "événements"}}{{end}}{{with .Why}} · {{.}}{{end}}</span></summary>
+  <ol class="journal">
+  {{range $j, $e := .Entries}}{{if lt $j 15}}{{template "histentry" $e}}{{end}}{{end}}
+  </ol>
+  {{if gt (len .Entries) 15}}<details class="ev-more"><summary class="small">{{count (sub (len .Entries) 15) "autre événement du jour" "autres événements du jour"}}</summary>
+  <ol class="journal">{{range $j, $e := .Entries}}{{if ge $j 15}}{{template "histentry" $e}}{{end}}{{end}}</ol></details>{{end}}
 </details>
 {{end}}
 </div>
 {{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
-{{else}}<p class="empty">Rien sur cette période{{if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
+{{else}}<p class="empty">Rien sur cette période{{if .Filtered}} avec ces filtres (<a href="{{.Cleared}}">tout effacer</a>){{else if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
 </section>{{end}}
 {{end}}
 
-{{define "histrow"}}<tr>
-    <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
-    <td class="ev-cell"><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
-    <td>{{if .ActionTitle}}<a href="/correctifs#{{anchor .ActionID}}">Geste : {{.ActionTitle}}</a>{{else if .Count}}{{count .Count "faille" "failles"}}{{if ne .Count .CountRelevant}} dont {{.CountRelevant}} {{plural .CountRelevant "pertinente" "pertinentes"}}{{end}}{{if eq .Kind "widened"}} <span class="muted small">déjà publiées, reconnues depuis Argonis {{.ToVersion}}</span>{{end}}{{else}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
-      {{if .Cause}}<div class="muted small">{{causeLabel .Cause}}</div>{{end}}
-      {{if .Package}}<div class="mono small muted"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Resolves}}{{if .Open}} · ouverte {{days .Open}}{{end}}{{end}}</div>{{end}}
-      {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
-    <td class="ev-where">{{if .TargetID}}<a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{end}}{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>
-  </tr>
-{{end}}
+{{/* histentry : une entrée du journal ; ses failles se chargent quand on la déplie. */}}
+{{define "histentry"}}<li class="je">
+  <span class="mono muted when">{{(.At.Local).Format "15:04"}}</span>
+  <span class="ev ev-{{.Kind}}">{{if eq .Kind "triage" "intrusion_decision"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span>
+  <div class="je-body">{{template "histwhat" .HistoryGroup}}
+  {{if .Detail}}<details class="je-more"><summary class="small">{{if .Package}}les failles{{else}}le détail{{end}}</summary><div hx-get="{{.Detail}}" hx-trigger="intersect once" hx-swap="outerHTML"><p class="muted small">Chargement…</p></div></details>{{end}}</div>
+</li>{{end}}

@@ -35,9 +35,10 @@
   <span class="sep" aria-hidden="true"></span>
   <a href="/"{{if eq .Tab "overview"}} aria-current="page"{{end}}>{{template "icon" "overview"}}<span>Aperçu</span></a>
   <a href="/correctifs"{{if eq .Tab "correctifs"}} aria-current="page"{{end}}>{{template "icon" "correctifs"}}<span>À faire</span></a>
-  <a href="/failles"{{if eq .Tab "failles"}} aria-current="page"{{end}}>{{template "icon" "failles"}}<span>Failles</span></a>
+  <a href="/historique"{{if eq .Tab "historique"}} aria-current="page"{{end}} data-fleet>{{template "icon" "historique"}}<span>Historique</span></a>
+  <a class="m-only" href="/failles" data-reader-folder hidden{{if eq .Tab "failles"}} aria-current="page"{{end}}>{{template "icon" "failles"}}<span>Failles</span></a>
   <a class="d-only" href="/projets"{{if eq .Tab "projets"}} aria-current="page"{{end}}>{{template "icon" "projets"}}<span>Projets</span></a>
-  {{if eq .Tab "historique"}}<a class="d-only" href="/historique" aria-current="page">{{template "icon" "historique"}}<span>Historique</span></a>
+  {{if eq .Tab "failles"}}<a class="d-only" href="/failles" aria-current="page">{{template "icon" "failles"}}<span>Failles</span></a>
   {{else if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
   {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>
   {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>{{end}}
@@ -46,7 +47,7 @@
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Chercher une page, une cible, une faille">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts data-fleet aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>
   <a href="/parametres" data-fleet{{if eq .Tab "settings"}} aria-current="page"{{end}}>{{template "icon" "settings"}}<span>Réglages</span></a>
-  <button type="button" class="m-only{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} on{{end}}" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche{{if or (eq .Tab "projets") (eq .Tab "historique") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} (vous y êtes){{end}}">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
+  <button type="button" class="m-only{{if or (eq .Tab "projets") (eq .Tab "failles") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} on{{end}}" data-palette aria-haspopup="dialog" aria-label="Plus : pages, alertes, recherche{{if or (eq .Tab "projets") (eq .Tab "failles") (eq .Tab "veille") (eq .Tab "bumps") (eq .Tab "intrusions")}} (vous y êtes){{end}}">{{template "icon" "search"}}<span>Plus</span><i class="badge" hidden></i></button>
 </nav>
 <p class="reader-banner" data-reader hidden><span data-reader-fleet>Accès en lecture seule : vous voyez l'état du parc, sans réglages ni suivi.</span><span data-reader-folder hidden>Accès en lecture limité à un dossier : vous ne voyez que ses cibles, sans machines, intrusions ni historique de la flotte.</span>
   <button type="button" class="btn secondary dense" hx-post="/deconnexion" hx-swap="none">Se déconnecter</button></p>{{end}}

@@ -285,7 +285,7 @@ func (s *Server) accessRoutes() []route {
 
 // routes : les pages, fragments et actions du dashboard.
 func (s *Server) routes() []route {
-	return append(append(s.accessRoutes(), s.settingsRoutes()...), []route{
+	return append(slices.Concat(s.accessRoutes(), s.settingsRoutes(), s.historyRoutes()), []route{
 		{"GET /{$}", s.scoped(s.overview)},
 		{"GET /projets", s.scoped(s.projets)},
 		{"POST /projets/ranger", s.place},
@@ -296,7 +296,6 @@ func (s *Server) routes() []route {
 		{"GET /failles", s.scoped(s.failles)},
 		{"GET /failles/export", s.scoped(s.exportFindings)},
 		{"GET /veille", s.veille},
-		{"GET /historique", s.historique},
 		{"GET /correctifs", s.scoped(s.correctifs)},
 		{"GET " + pathGeste, s.scoped(s.gesteDetail)},
 		{"GET " + pathKind, s.scoped(s.gesteKind)},
@@ -1037,6 +1036,7 @@ var funcs = template.FuncMap{
 	"criticalities":    func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
 	"statusLabel":      store.StatusLabel,
 	"causeLabel":       store.CauseLabel,
+	"knownFrom":        knownFrom,
 	"statuses":         func() []string { return store.Statuses },
 	"relevanceLabel":   relevance.Label,
 	"basisLabel": func(b string) string {

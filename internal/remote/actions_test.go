@@ -101,7 +101,7 @@ func TestPlanOfKernels(t *testing.T) {
 			t.Errorf("%s absent : %s", want, b)
 		}
 	}
-	if strings.Contains(string(b), `"action"`) {
+	if strings.Contains(string(b), `"action":`) {
 		t.Errorf("rien à faire : pas d'action : %s", b)
 	}
 }

@@ -1,11 +1,16 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -23,6 +28,7 @@ type History struct {
 	OpenedThisWeek  int            `json:"opened_this_week"`
 	ResolvedAllTime int            `json:"resolved_all_time"`
 	Events          []HistoryEvent `json:"events"`
+	Groups          []HistoryGroup `json:"groups,omitempty"` // v0.22, avec group=1 : le journal réuni par cause, à la place d'events
 	More            bool           `json:"more"`
 	UTCOffset       int            `json:"utc_offset_minutes"` // décalage de l'heure du serveur, qui découpe les jours
 	// Units (v0.22) : ce que compte chaque nombre (voir units.go).
@@ -89,6 +95,43 @@ type HistoryEvent struct {
 	CountRelevant int `json:"count_relevant,omitempty"`
 }
 
+// HistoryGroup est une entrée du journal réuni par cause (v0.22) : un noyau mis à jour, une image
+// reconstruite, une dépendance montée partout, une décision, ou ce qui n'est pas une faille.
+type HistoryGroup struct {
+	At        string   `json:"at"`
+	Kind      string   `json:"kind"`
+	Label     string   `json:"label"`
+	Cause     string   `json:"cause,omitempty"`
+	TargetID  string   `json:"target_id,omitempty"` // vide quand l'entrée réunit plusieurs cibles
+	Targets   int      `json:"targets,omitempty"`
+	Names     []string `json:"target_names,omitempty"` // les cinq premières
+	Node      string   `json:"node,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Package   string   `json:"package,omitempty"` // vide quand l'entrée réunit plusieurs paquets
+	Packages  int      `json:"packages,omitempty"`
+	Version   string   `json:"version,omitempty"`
+	ToVersion string   `json:"to_version,omitempty"`
+	VulnID    string   `json:"vuln_id,omitempty"` // la plus grave
+	Severity  string   `json:"severity,omitempty"`
+	Count     int      `json:"count"`
+	Relevant  int      `json:"count_relevant"`
+	KEV       int      `json:"count_kev"`
+	OpenedAt  string   `json:"opened_at,omitempty"`
+	Status    string   `json:"status,omitempty"`
+	Note      string   `json:"note,omitempty"`
+	ActionID  string   `json:"action_id,omitempty"`
+	Title     string   `json:"title,omitempty"`
+	URL       string   `json:"url,omitempty"`
+}
+
+func groupOf(g *store.HistoryGroup) HistoryGroup {
+	return HistoryGroup{
+		At: rfc(g.At), Kind: g.Kind, Label: g.Label(), Cause: g.Cause, TargetID: g.TargetID, Targets: g.Targets, Names: g.TargetNames, Node: g.Node, Project: g.Project,
+		Package: g.Package, Packages: g.Packages, Version: g.Version, ToVersion: g.ToVersion, VulnID: g.VulnID, Severity: g.Severity, Count: g.Count, Relevant: g.Relevant,
+		KEV: g.KEV, OpenedAt: rfc(g.OpenedAt), Status: g.Status, Note: g.Note, ActionID: g.ActionID, Title: g.Title, URL: g.Link,
+	}
+}
+
 func rfc(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -129,59 +172,81 @@ func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) Histo
 	return h
 }
 
-// history : GET /api/v1/history?kind=&period=&day=&noise=1&target=&offset=&limit=.
-func (s *Server) history(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
-	q := r.URL.Query()
-	f := store.HistoryFilter{Kind: q.Get("kind"), Noise: q.Get("noise") == "1", TargetID: q.Get("target"), Limit: 100}
-	switch f.Kind {
-	case "", "resolved", store.EventNew, store.EventTriage:
-	default:
-		fail(w, http.StatusBadRequest, CodeInvalid, "genre inconnu (resolved, new, triage)")
-		return
+// historyFilter lit les filtres de l'historique ; msg dit ce qui n'est pas accepté ("" : rien).
+func historyFilter(q url.Values, now time.Time) (f store.HistoryFilter, msg string) {
+	f = store.HistoryFilter{
+		Kind: q.Get("kind"), Noise: q.Get("noise") == "1", TargetID: q.Get("target"), Limit: 100,
+		VulnID: q.Get("vuln"), Query: strings.TrimSpace(q.Get("q")), Severity: strings.ToUpper(q.Get("severity")), KEV: q.Get("kev") == "1",
+		Node: q.Get("node"), Project: q.Get("project"), Package: q.Get("package"),
+	}
+	if !store.HistoryKind(f.Kind) {
+		return f, "genre inconnu (resolved, new, triage, other)"
+	}
+	if f.Severity != "" && !slices.Contains(osv.Severities, f.Severity) {
+		return f, "gravité inconnue (" + strings.ToLower(strings.Join(osv.Severities, ", ")) + ")"
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			fail(w, http.StatusBadRequest, CodeInvalid, "limite invalide")
-			return
+			return f, "limite invalide"
 		}
 		f.Limit = min(n, 500)
 	}
 	f.Offset, _ = strconv.Atoi(q.Get("offset"))
 	f.Offset = max(f.Offset, 0)
-	nowT := time.Now()
-	today := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 0, 0, 0, 0, time.Local)
 	if d := q.Get("day"); d != "" {
 		day, err := time.ParseInLocation(time.DateOnly, d, time.Local)
 		if err != nil {
-			fail(w, http.StatusBadRequest, CodeInvalid, "jour invalide (AAAA-MM-JJ)")
-			return
+			return f, "jour invalide (AAAA-MM-JJ)"
 		}
 		f.Since, f.Until = day, day.AddDate(0, 0, 1)
-	} else {
-		switch p := q.Get("period"); p {
-		case "", "7":
-			f.Since = today.AddDate(0, 0, -6)
-		case "1", "30":
-			n, _ := strconv.Atoi(p)
-			f.Since = today.AddDate(0, 0, -(n - 1))
-		case "all":
-		default:
-			fail(w, http.StatusBadRequest, CodeInvalid, "période inconnue (1, 7, 30, all)")
+		return f, ""
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	switch p := cmp.Or(q.Get("period"), "7"); p {
+	case "1", "7", "30", "90":
+		n, _ := strconv.Atoi(p)
+		f.Since = today.AddDate(0, 0, -(n - 1))
+	case "all":
+	default:
+		return f, "période inconnue (1, 7, 30, 90, all)"
+	}
+	return f, ""
+}
+
+// history : GET /api/v1/history?kind=&period=&day=&noise=1&target=&vuln=&q=&severity=&kev=1&node=&project=&package=&group=1&offset=&limit=.
+func (s *Server) history(ctx context.Context, w http.ResponseWriter, r *http.Request, _ string) {
+	q, nowT := r.URL.Query(), time.Now()
+	f, msg := historyFilter(q, nowT)
+	if msg != "" {
+		fail(w, http.StatusBadRequest, CodeInvalid, msg)
+		return
+	}
+	sc := store.ScopeOf(ctx)
+	st, err := s.Store.HistoryStats(ctx, sc, 30, time.Local)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	var h History
+	if q.Get("group") == "1" {
+		groups, more, err := s.Store.HistoryJournal(ctx, sc, f)
+		if err != nil {
+			s.internal(w, err)
 			return
 		}
+		h = HistoryOf(st, nil, more)
+		for i := range groups {
+			h.Groups = append(h.Groups, groupOf(&groups[i]))
+		}
+	} else {
+		evs, more, err := s.Store.History(ctx, sc, f)
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		h = HistoryOf(st, evs, more)
 	}
-	st, err := s.Store.HistoryStats(ctx, store.ScopeOf(ctx), 30, time.Local)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	evs, more, err := s.Store.History(ctx, store.ScopeOf(ctx), f)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	h := HistoryOf(st, evs, more)
 	_, off := nowT.Zone()
 	h.UTCOffset = off / 60
 	writeJSON(w, http.StatusOK, h)

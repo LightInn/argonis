@@ -209,8 +209,10 @@ func (g triagedSignal) decide(ctx context.Context, tx *sql.Tx, status, note stri
 		q += `, closed_at=?`
 		args = append(args, closed)
 	}
-	_, err = tx.ExecContext(ctx, q+` WHERE id=?`, append(args, g.id)...)
-	return err
+	if _, err = tx.ExecContext(ctx, q+` WHERE id=?`, append(args, g.id)...); err != nil {
+		return err
+	}
+	return g.log(ctx, tx, status, note, now)
 }
 
 // markSame note, sur chaque signal à traiter, les autres machines où le même élément attend

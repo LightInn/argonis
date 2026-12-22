@@ -259,6 +259,10 @@ func ParseSep(s string) (rune, error) {
 // NewWriter prépare l'écriture dans le format demandé ; sep ne vaut que pour le CSV (0 : virgule ;
 // « ; » : pour Excel, avec la marque BOM).
 func NewWriter(w io.Writer, format string, sep rune) (*Writer, error) {
+	return newWriter(w, format, sep, header)
+}
+
+func newWriter(w io.Writer, format string, sep rune, header []string) (*Writer, error) {
 	switch format {
 	case FormatCSV:
 		if sep == ';' {
@@ -284,7 +288,12 @@ func NewWriter(w io.Writer, format string, sep rune) (*Writer, error) {
 }
 
 // Write ajoute un constat.
-func (x *Writer) Write(r Row) error {
+func (x *Writer) Write(r Row) error { return x.write(r) }
+
+// line : ce qui s'écrit en ligne de CSV ou en objet JSON.
+type line interface{ record() []string }
+
+func (x *Writer) write(r line) error {
 	if x.csv != nil {
 		x.n++
 		return x.csv.Write(r.record())

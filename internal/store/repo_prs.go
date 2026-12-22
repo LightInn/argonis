@@ -52,6 +52,9 @@ type PRChange struct{ File, Old, New, Context string }
 // ReplaceRepoPRs remplace toutes les PR d'un dépôt : une PR fermée ou trop ancienne disparaît.
 func (s *Store) ReplaceRepoPRs(ctx context.Context, scope string, prs []RepoPR) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
+		if err := logPRs(ctx, tx, scope, prs); err != nil {
+			return err
+		}
 		for _, q := range []string{`DELETE FROM repo_prs WHERE scope=?`, `DELETE FROM repo_pr_changes WHERE scope=?`} {
 			if _, err := tx.ExecContext(ctx, q, scope); err != nil {
 				return err

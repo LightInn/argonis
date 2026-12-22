@@ -34,6 +34,7 @@
 </section>
 
 <div class="folds">
+{{template "timelinefold" (printf "vuln=%s" (queryEsc .Vuln.ID))}}
 {{if .Vuln.Details}}<details class="fold"><summary>Description</summary><pre class="details plain">{{.Vuln.Details}}</pre></details>{{end}}
 {{if .Affected}}<details class="fold"><summary>Versions touchées <span class="cap">{{len .Affected}} {{plural (len .Affected) "paquet" "paquets"}}</span></summary>
 <div class="scroll"><table class="targets"><thead><tr><th>Paquet</th><th>Versions touchées</th><th>Corrigé en</th></tr></thead><tbody>

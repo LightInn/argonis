@@ -609,3 +609,30 @@
 {{define "fleetmd"}}<p class="muted small">Machines, gestes, ce qui attend l'éditeur, décisions en vigueur et ce qui a été corrigé ces trente jours.</p>
 <div class="cmd-wrap"><pre class="cmd brk" id="fleet-md">{{.MD}}</pre><button type="button" class="btn secondary copy" data-copy="#fleet-md">Copier</button></div>
 <p class="muted small"><a href="{{.Download}}" download>Télécharger le fichier .md</a></p>{{end}}
+
+{{/* histwhat : ce que dit une entrée de l'historique (store.HistoryGroup) : quoi, où, pourquoi. */}}
+{{define "histwhat"}}{{if eq .Kind "action_done"}}<p class="je-what"><b>{{.Title}}</b> <span class="muted">{{count .Count "faille corrigée" "failles corrigées"}}{{if gt .Targets 1}} · {{.Targets}} fois{{end}}{{if .Project}} · {{.Project}}{{end}}</span></p>
+{{else if eq .Kind "pr_opened" "pr_merged"}}<p class="je-what">{{if .Link}}<a href="{{safeURL .Link}}" rel="noreferrer noopener" target="_blank">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="muted">{{.Note}}</span></p>
+{{else if eq .Kind "intrusion"}}<p class="je-what"><a href="/intrusions">{{.Title}}</a> <span class="muted">{{.Node}}</span></p>
+{{else if eq .Kind "intrusion_decision"}}<p class="je-what"><a href="/intrusions">{{.Title}}</a> <span class="muted">{{.Node}}</span></p>{{if .Note}}<p class="muted small note">{{.Note}}</p>{{end}}
+{{else if eq .Kind "argonis"}}<p class="je-what">{{.Note}} → <span class="fix">{{.Title}}</span></p>
+{{else if eq .Kind "scan_failed"}}<p class="je-what">{{.Title}}</p>
+{{else}}<p class="je-what">{{if eq .Kind "triage"}}{{if .ActionID}}<a href="/correctifs#{{anchor .ActionID}}">Geste : {{.Title}}</a>{{else if .VulnID}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{end}}
+  {{else}}{{if .Kernel}}noyau <span class="mono">{{.Version}}</span>{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Count}} · {{end}}{{else if .Package}}<code>{{.Package}}</code> <span class="mono">{{.Version}}</span>{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Count}} · {{end}}{{else if gt .Packages 1}}{{.Packages}} paquets{{if .Count}} · {{end}}{{end}}{{if and (eq .Count 1) .VulnID}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{else if .Count}}<b>{{count .Count "faille" "failles"}}</b>{{if and .Relevant (ne .Relevant .Count)}} dont {{.Relevant}} {{plural .Relevant "pertinente" "pertinentes"}}{{end}}{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">{{if gt .Count 1}}{{count .KEV "exploitée" "exploitées"}}{{else}}exploitée{{end}}</span>{{end}}{{end}}</p>
+  <p class="je-where small">{{if .TargetID}}<a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{if and .Node (ne .Node .TargetName)}} <span class="muted">sur {{.Node}}</span>{{end}}{{else if gt .Targets 1}}{{count .Targets "cible" "cibles"}} <span class="muted">: {{join .TargetNames ", "}}{{if gt .Targets (len .TargetNames)}}…{{end}}</span>{{end}}{{if and .Project (ne .Project .TargetName)}} <span class="muted">· {{.Project}}</span>{{end}}{{if and .Resolves (not .OpenedAt.IsZero)}} <span class="muted">· ouverte{{if gt .Count 1}} au plus{{end}} {{days (.At.Sub .OpenedAt)}}</span>{{end}}</p>
+  {{if .Cause}}<p class="muted small">{{causeLabel .Cause}}</p>{{end}}{{if eq .Kind "widened"}}<p class="muted small">déjà publiées, reconnues depuis Argonis {{.ToVersion}}</p>{{end}}{{if .Note}}<p class="muted small note">{{.Note}}</p>{{end}}{{end}}{{end}}
+
+{{define "histdetail"}}{{if .Events}}<table class="history"><tbody>{{range .Events}}<tr>
+  <td>{{if .VulnID}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{else}}{{count .Count "faille" "failles"}}{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}</td>
+  {{if not $.OnePackage}}<td class="mono small"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}</td>{{end}}
+  {{if not $.OneTarget}}<td class="ev-where"><a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a></td>{{end}}</tr>{{end}}</tbody></table>
+{{if .More}}<p class="muted small">Les {{len .Events}} premières ; l'export les donne toutes.</p>{{end}}{{else}}<p class="muted small">Plus rien ici : le journal a changé, rechargez la page.</p>{{end}}{{end}}
+
+{{define "timeline"}}{{if .Entries}}<ol class="journal">{{range .Entries}}<li class="je">
+  <span class="muted when">{{date .At}}</span>
+  <span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span>
+  <div class="je-body">{{template "histwhat" .}}</div></li>{{end}}</ol>
+{{if or .More .All}}<p class="muted small">{{if .More}}Les {{len .Entries}} plus récents{{if .All}} : {{end}}{{end}}{{if .All}}<a href="{{.All}}">tout le journal de la cible</a>{{end}}.</p>{{end}}{{else}}<p class="muted small">Rien encore : le suivi commence à la prochaine analyse complète.</p>{{end}}{{end}}
+
+{{define "timelinefold"}}<details class="fold"><summary>Son histoire <span class="cap">vue, décidée, corrigée</span></summary>
+<div hx-get="/historique/frise?{{.}}" hx-trigger="intersect once" hx-swap="innerHTML"><p class="muted small">Chargement…</p></div></details>{{end}}

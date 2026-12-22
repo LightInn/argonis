@@ -369,17 +369,25 @@ func (s *Store) Actions(ctx context.Context, projectFilter, targetFilter string)
 	if err != nil {
 		return ActionPlan{}, err
 	}
-	// Calculé une fois par génération : une requête annulée ne doit pas laisser son erreur aux suivantes.
-	sn.actionsOnce.Do(func() { sn.actions, sn.actionsErr = s.buildActions(context.WithoutCancel(ctx), sn) })
-	if sn.actionsErr != nil {
-		return ActionPlan{}, sn.actionsErr
+	p, err := s.planOf(ctx, sn)
+	if err != nil {
+		return ActionPlan{}, err
 	}
-	p := sn.actions
 	if projectFilter == "" && targetFilter == "" {
 		p.Actions = slices.Clone(p.Actions)
 		return p, nil
 	}
 	return p.only(projectFilter, targetFilter), nil
+}
+
+// planOf : le plan d'un instantané, calculé une fois par génération : une requête annulée ne doit
+// pas laisser son erreur aux suivantes.
+func (s *Store) planOf(ctx context.Context, sn *snapshot) (ActionPlan, error) {
+	sn.actionsOnce.Do(func() { sn.actions, sn.actionsErr = s.buildActions(context.WithoutCancel(ctx), sn) })
+	if sn.actionsErr != nil {
+		return ActionPlan{}, sn.actionsErr
+	}
+	return sn.actions, nil
 }
 
 // Scope : le dossier et l'étiquette du plan d'où vient le geste (vide : toute la flotte). Ce

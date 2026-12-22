@@ -164,3 +164,11 @@ La détection se corrige à la main sur la page de chaque cible (Origine : autom
 - Ne rien trouver ne prouve pas qu'on est à l'abri : OSV ne couvre que les failles publiées, et certains binaires copiés à la main échappent à l'inventaire.
 
 L'onglet **Historique** dit, après chaque analyse, ce qui a disparu (paquet mis à jour, paquet retiré, cible supprimée, avis révisé) et ce qui est apparu, jour par jour, avec le délai médian de correction et les décisions de suivi.
+
+- **Une cause, une ligne.** « vps1 : noyau 6.8.0-88 → 6.8.0-90, 90 failles », « 6 paquets de db », « tar 7.5.2 → 8.1.5 sur 3 cibles » ; la ligne se déplie sur ses failles. Un jour chargé dit ce qui l'explique : première analyse d'une cible, avis publiés sur un paquet, mise à jour d'Argonis.
+- **Ce qui n'est pas une faille** y est aussi (« Autres ») : gestes accomplis, PR ouvertes et fusionnées, signaux d'intrusion et leurs décisions, versions d'Argonis, analyses en échec. Argonis les note à partir de la version 0.22 (les signaux d'intrusion et les échecs, depuis toujours).
+- **En tête** : ce qui est arrivé et parti dans la semaine, les urgentes encore ouvertes depuis plus de 7 jours, les courbes sur 30 ou 90 jours (pertinentes, urgentes, exploitées) et le délai médian de correction par gravité.
+- **Chercher** : CVE, paquet, cible, projet, justification ; filtres par gravité, machine, projet, dossier, exploitée. Le journal affiché s'exporte en CSV ou en JSON.
+- La fiche d'une faille et celle d'une cible ont leur frise, « Son histoire » : vue le, décidée le (et pourquoi), corrigée le (et par quelle version).
+
+Dans la barre de navigation, Historique prend la place de Failles ; le registre des failles reste dans la palette (⌘K, `g` puis `f`), dans « Plus » sur un téléphone, et derrière chaque lien. Une session limitée à un dossier, qui ne voit pas l'historique, garde Failles.

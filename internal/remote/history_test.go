@@ -64,7 +64,18 @@ func TestHistoryAPI(t *testing.T) {
 	if _, out := e.call("GET", "/api/v1/history?kind=new", tok, nil); len(out["events"].([]any)) != 0 {
 		t.Errorf("filtre nouvelles : %v", out["events"])
 	}
-	for _, q := range []string{"kind=x", "period=3", "day=hier", "limit=0"} {
+	_, out = e.call("GET", "/api/v1/history?group=1&kind=resolved&q=TAR", tok, nil)
+	gs, _ := out["groups"].([]any)
+	if len(gs) != 1 || len(out["events"].([]any)) != 0 {
+		t.Fatalf("regroupé : %v", out)
+	}
+	if g := gs[0].(map[string]any); g["package"] != "tar" || g["count"].(float64) != 1 || g["vuln_id"] != "CVE-A" {
+		t.Errorf("entrée : %v", g)
+	}
+	if _, out := e.call("GET", "/api/v1/history?severity=low", tok, nil); len(out["events"].([]any)) != 0 {
+		t.Errorf("filtre de gravité : %v", out["events"])
+	}
+	for _, q := range []string{"severity=x", "kind=x", "period=3", "day=hier", "limit=0"} {
 		if code, _ := e.call("GET", "/api/v1/history?"+q, tok, nil); code != 400 {
 			t.Errorf("%s : %d", q, code)
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -49,11 +50,20 @@ func lineScene(days []store.HistoryDay) string {
 	for i, d := range days {
 		vals[i] = d.Open
 	}
-	var first, last string
-	if len(days) > 0 {
-		first, last = shortDay(days[0].Day), shortDay(days[len(days)-1].Day)
+	if len(days) == 0 {
+		return lineOf(vals, time.Time{}, time.Time{}, nil)
 	}
-	return js(map[string]any{"kind": "line", "values": vals, "first": first, "last": last})
+	return lineOf(vals, days[0].Day, days[len(days)-1].Day, nil)
+}
+
+// lineOf : une courbe, un point par jour ; more : ses autres réglages (hauteur, couleur).
+func lineOf(vals []int, first, last time.Time, more map[string]any) string {
+	m := map[string]any{"kind": "line", "values": vals, "first": "", "last": ""}
+	if !first.IsZero() {
+		m["first"], m["last"] = shortDay(first), shortDay(last)
+	}
+	maps.Copy(m, more)
+	return js(m)
 }
 
 // ---- /scene : ce que dit le pré

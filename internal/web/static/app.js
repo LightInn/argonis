@@ -88,10 +88,10 @@
   // ---------------------------------------------------------------- palette ⌘K
   var PAGES = [
     { t: "Aperçu", h: "/", k: "g a", i: "overview" },
-    { t: "Failles", h: "/failles", k: "g f", i: "failles" },
     { t: "Correctifs : le plan d'action", h: "/correctifs", k: "g c", i: "correctifs" },
+    { t: "Historique : ce qui a changé", h: "/historique", k: "g h", i: "historique", fleet: true },
     { t: "Projets et cibles", h: "/projets", k: "g p", i: "projets" },
-    { t: "Historique", h: "/historique", k: "g h", i: "historique", fleet: true },
+    { t: "Failles : le registre", h: "/failles", k: "g f", i: "failles" },
     { t: "Veille : pré-annonces et avis sans CVE", h: "/veille", i: "veille", fleet: true },
     { t: "Versions disponibles", h: "/bumps", i: "versions", fleet: true },
     { t: "Intrusions", h: "/intrusions", k: "g i", i: "intrusions", fleet: true },

@@ -511,6 +511,33 @@ tbody tr.day-row:hover th { background: var(--s1); }
 table.history td.ev-cell { width: 130px; }
 @media (max-width: 760px) { .switch { margin-left: 0; } table.history td.when { display: none; } table.history td.ev-cell { width: auto; } table.history .ev { white-space: normal; } table.history td.ev-where { max-width: 30vw; overflow-wrap: anywhere; } table.history td code { overflow-wrap: anywhere; } } /* un paquet ou une image longue passe à la ligne (débordait de 24 px à 375 px) */
 
+/* Une entrée du journal : l'heure, le genre, ce qui s'est passé ; ses failles se déplient. */
+.journal { list-style: none; margin: 4px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.fold > ol.journal { margin: 4px 0 0; }
+.fold > .ev-more, .fold > div > ol.journal { margin: 0; }
+.je { display: grid; grid-template-columns: 64px 170px minmax(0, 1fr); gap: 4px 14px; padding: 12px 22px; border-bottom: 1px solid var(--line); }
+.je:last-child { border-bottom: 0; }
+.fold > div > ol.journal .je { padding-inline: 0; grid-template-columns: 110px 170px minmax(0, 1fr); }
+.je .ev { align-self: start; min-height: 21px; }
+.je p { margin: 0; overflow-wrap: anywhere; }
+.je .je-where { color: var(--t2); margin-top: 2px; }
+.je-more { margin-top: 6px; }
+.je-more > summary { color: var(--t2); cursor: pointer; }
+.je-more table.history { margin-top: 8px; width: 100%; }
+.ev-pr_merged::before, .ev-action_done::before { background: var(--basse); box-shadow: none; }
+.ev-intrusion::before, .ev-scan_failed::before { background: var(--haute); box-shadow: none; }
+.history-board { margin-bottom: 16px; }
+.week { margin: 0; display: grid; gap: 14px; }
+.week dt { color: var(--t2); font-size: 13px; }
+.week dd { margin: 0; font-size: 24px; line-height: 30px; font-weight: 600; letter-spacing: -.02em; }
+.week dd span { font-size: 12.5px; line-height: 18px; font-weight: 400; letter-spacing: 0; color: var(--t3); }
+.curves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.curves figure { margin: 0; min-width: 0; }
+.curves figcaption { color: var(--t2); font-size: 13px; margin: 0 0 8px; }
+.curves figcaption b { color: var(--tx); }
+.curves canvas { display: block; width: 100%; }
+@media (max-width: 760px) { .curves { grid-template-columns: 1fr; } .je, .fold > div > ol.journal .je { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; } .journal .when { font-size: 12px; } }
+
 /* ---- Intrusions */
 .machine { padding: 22px 24px; margin: 0 0 16px; }
 .machine-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; }
@@ -539,6 +566,7 @@ table.history td.ev-cell { width: 130px; }
 .dock .badge { position: absolute; top: 11px; left: 23px; width: 6px; height: 6px; background: var(--crit); }
 .dock .badge[hidden], .dock [hidden] { display: none; }
 .dock .m-only { display: none; }
+.dock [hidden] { display: none !important; }
 @media (max-width: 760px) {
   .dock { bottom: 16px; height: 64px; border-radius: 24px; padding: 6px; width: 356px; justify-content: space-between; }
   .dock .d-only, .dock .sep, .dock .logo { display: none; }

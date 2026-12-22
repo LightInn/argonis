@@ -34,6 +34,7 @@
 </section>
 
 <div class="folds">
+{{template "timelinefold" (printf "target=%s" (queryEsc .Target.ID))}}
 {{with .Target}}
 <details class="fold">
   <summary>La cible <span class="cap">inventaire {{ago .ScannedAt}}</span></summary>

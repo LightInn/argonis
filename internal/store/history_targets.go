@@ -132,8 +132,7 @@ func (h *historyRun) loadRun(ctx context.Context, s *Store) error {
 	if h.version, err = s.Meta(ctx, MetaMatchVersion); err != nil {
 		return err
 	}
-	before, err := s.Meta(ctx, metaHistoryVersion)
-	if err != nil {
+	if h.before, err = s.Meta(ctx, metaHistoryVersion); err != nil {
 		return err
 	}
 	last, err := s.Meta(ctx, metaHistoryLast)
@@ -150,7 +149,7 @@ func (h *historyRun) loadRun(ctx context.Context, s *Store) error {
 			h.last = t
 		}
 	}
-	h.upgraded = !h.first && h.version != "" && h.version != before
+	h.upgraded = !h.first && h.version != "" && h.version != h.before
 	return nil
 }
 
@@ -271,6 +270,16 @@ func (h *historyRun) closeTargets(ctx context.Context, tx *sql.Tx) error {
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE history_targets SET gone_at = ? WHERE gone_at = '' AND target_id NOT IN (SELECT id FROM targets WHERE present = 1)`, h.ts); err != nil {
 		return err
+	}
+	return h.closeVersion(ctx, tx)
+}
+
+// closeVersion note la version d'Argonis qui a fait ce passage, et son changement.
+func (h *historyRun) closeVersion(ctx context.Context, tx *sql.Tx) error {
+	if h.upgraded && h.before != "" {
+		if err := logEvent(ctx, tx, logRow{at: ParseTime(h.ts), kind: EventArgonis, ref: h.version, title: h.version, note: h.before}); err != nil {
+			return err
+		}
 	}
 	for k, v := range map[string]string{metaHistoryVersion: h.version, metaHistoryLast: h.ts} {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); err != nil {

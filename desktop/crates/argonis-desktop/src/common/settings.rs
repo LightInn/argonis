@@ -40,8 +40,8 @@ impl Refresh {
 
     pub const fn every(self) -> Option<std::time::Duration> {
         match self {
-            Self::Minute => Some(std::time::Duration::from_secs(60)),
-            Self::FiveMinutes => Some(std::time::Duration::from_secs(300)),
+            Self::Minute => Some(std::time::Duration::from_mins(1)),
+            Self::FiveMinutes => Some(std::time::Duration::from_mins(5)),
             Self::QuarterHour => Some(std::time::Duration::from_mins(15)),
             Self::Never => None,
         }

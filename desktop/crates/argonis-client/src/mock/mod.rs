@@ -174,7 +174,7 @@ impl MockServer {
     /// Si l'aléa du système est indisponible.
     pub fn pairing_link(&self) -> std::io::Result<PairingLink> {
         let code = random_token()?;
-        self.state().codes.insert(code.clone(), Instant::now() + Duration::from_secs(600));
+        self.state().codes.insert(code.clone(), Instant::now() + Duration::from_mins(10));
         Ok(PairingLink { url: self.url(), pin: self.pin.clone(), code, name: self.instance.clone() })
     }
 

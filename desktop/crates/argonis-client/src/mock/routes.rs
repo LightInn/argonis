@@ -229,7 +229,7 @@ fn challenge(st: &mut State, ctx: &Ctx<'_>) -> Reply {
     let Ok(ct) = age::encrypt(&recipient, &clear) else {
         return internal();
     };
-    let expires = ctx.now + Duration::from_secs(120);
+    let expires = ctx.now + Duration::from_mins(2);
     st.challenges.insert(cid.clone(), Challenge { device_id: req.device_id, clear, expires });
     (200, json!(ChallengeResponse { challenge_id: cid, ciphertext: B64.encode(ct) }))
 }

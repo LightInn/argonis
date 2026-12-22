@@ -113,17 +113,17 @@ mod tests {
 
     #[test]
     fn spring_starts_at_zero_ends_at_one_and_overshoots_a_little() {
-        assert_eq!(spring(0.0), 0.0);
-        assert_eq!(spring(1.0), 1.0);
+        assert!((spring(0.0) - 0.0).abs() < f32::EPSILON);
+        assert!((spring(1.0) - 1.0).abs() < f32::EPSILON);
         let peak = (0..=100_u8).map(|i| spring(f32::from(i) / 100.0)).fold(0.0_f32, f32::max);
         assert!(peak > 1.0 && peak < 1.12, "{peak}");
     }
 
     #[test]
     fn progress_is_clamped() {
-        assert_eq!(progress(0.0, 1.0, 0.5), 0.0);
-        assert_eq!(progress(1.25, 1.0, 0.5), 0.5);
-        assert_eq!(progress(9.0, 1.0, 0.5), 1.0);
-        assert_eq!(progress(0.0, 1.0, 0.0), 1.0);
+        assert!((progress(0.0, 1.0, 0.5) - 0.0).abs() < f32::EPSILON);
+        assert!((progress(1.25, 1.0, 0.5) - 0.5).abs() < f32::EPSILON);
+        assert!((progress(9.0, 1.0, 0.5) - 1.0).abs() < f32::EPSILON);
+        assert!((progress(0.0, 1.0, 0.0) - 1.0).abs() < f32::EPSILON);
     }
 }

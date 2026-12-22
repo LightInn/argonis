@@ -85,7 +85,7 @@ fn lerp_pal(a: &Pal, b: &Pal, t: f32) -> Pal {
 fn pal_at(h: f32) -> Pal {
     if (18.5..23.0).contains(&h) {
         lerp_pal(&DUSK, &NIGHT, (h - 18.5) / 4.5)
-    } else if h >= 23.0 || h < 6.5 {
+    } else if !(6.5..23.0).contains(&h) {
         let u = if h >= 23.0 { h - 23.0 } else { h + 1.0 } / 7.5;
         lerp_pal(&NIGHT, &DAWN, u)
     } else {

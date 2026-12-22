@@ -1,5 +1,26 @@
 # Changelog — Argonis (serveur)
 
+## [0.21.1] - 2026-12-22
+
+### Corrections
+
+- Intrusions : un compte de service avec un shell n'est signalé que si quelque chose l'ouvre.
+
+  - Le signal « Compte de service … avec un shell de connexion » ne naît plus pour un compte que personne ne peut ouvrir, comme le `postgres` que crée Debian (shell `/bin/bash`, mot de passe verrouillé, aucune clé SSH). Le compte est alors attendu, avec sa raison : « compte du paquet postgresql (shell /bin/bash) : mot de passe verrouillé, aucune clé SSH ».
+  - Le signal naît dès qu'une porte s'ouvre, et dit laquelle :
+    - un mot de passe utilisable ;
+    - une clé SSH dans le dossier du compte, ou dans le fichier que nomme `AuthorizedKeysFile`. Un chemin absolu compte même pour un compte sans dossier, comme `/nonexistent` ;
+    - `AuthorizedKeysCommand`, `TrustedUserCAKeys` ou `HostbasedAuthentication yes`, lus aussi dans les fichiers inclus par `Include` ;
+    - un fichier de clés illisible.
+  - Un signal déjà ouvert pour un compte redevenu fermé se clôt seul. La raison est ajoutée à son suivi (« clos seul : … »), après la justification d'un risque accepté, qu'elle ne remplace pas. Cela vaut aussi pour les secondaires.
+  - La commande « vérifier » d'un compte n'appelle plus `last`, absent de Debian 13. Elle lit dans le journal (`journalctl -g`) les connexions SSH du compte, puis, à part, ses sessions ouvertes par `su`, `sudo` ou `login`, sans que celles de cron prennent la place. Elle marche sur Debian 12 comme 13.
+  - Bloquer une adresse passe par `nft`, installé d'office sur Debian 12 et 13, au lieu de `ufw`, qui ne l'est pas ; `ufw deny from` est donné à côté. Toutes ces commandes se lancent telles quelles sous bash comme sous fish.
+- Intrusions : la lecture du journal de systemd aboutit sur une machine chargée, et dit la vraie cause sinon.
+
+  - Le passage refait après une mise à jour partait en même temps que l'analyse complète. `journalctl`, à la priorité minimale dans un service plafonné à un CPU, n'y recevait presque plus de temps : il était arrêté au bout d'une minute, et la page disait « le journal de systemd n'est pas lisible d'ici : journalctl : signal: killed ». Le passage attend maintenant la fin de l'analyse, et la lecture attend qu'une analyse en cours rende la main.
+  - Une lecture du journal est bornée à 3 minutes au lieu d'une, pour l'hôte comme pour les instances Incus. Ces dernières n'avaient pas de borne propre et mangeaient tout le budget du passage.
+  - Si la lecture n'aboutit pas quand même, le motif dit pourquoi : « lecture trop longue : journalctl arrêté après 3 min », ou « journalctl tué par le système », sans doute faute de mémoire. Elle n'est plus relancée sans motif ni fichier par fichier, ce qui coûtait plus encore. Le passage est refait 15 minutes plus tard, trois fois au plus, sur le principal comme sur un secondaire, au lieu d'attendre le lendemain.
+
 ## [0.21.0] - 2026-12-21
 
 ### Nouveautés

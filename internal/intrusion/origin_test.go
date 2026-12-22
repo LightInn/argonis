@@ -196,7 +196,12 @@ func TestOriginAccountsAndGroups(t *testing.T) {
 	wantOrigin(t, obs, "user:sshd", true, "sans shell de connexion ni mot de passe")
 	wantOrigin(t, obs, "user:nobody", true, "UID 65534")
 	wantOrigin(t, obs, "user:root", false, "root : shell /bin/bash, mot de passe défini")
-	wantOrigin(t, obs, "user:postgres", false, "compte système avec un shell")
+	// Le compte de PostgreSQL de Debian : bash, mot de passe verrouillé, aucune clé. Personne ne
+	// s'y connecte : attendu, et la règle du shell ne vaut rien.
+	wantOrigin(t, obs, "user:postgres", true, "compte du paquet postgresql (shell /bin/bash) : mot de passe verrouillé, aucune clé SSH")
+	if find(obs, "shell:postgres") != nil {
+		t.Error("postgres verrouillé et sans clé : pas de règle")
+	}
 	wantOrigin(t, obs, "user:svc", false, "mot de passe défini")
 	wantOrigin(t, obs, "user:alice", false, "compte de connexion")
 	wantOrigin(t, obs, "group:root", true, "groupe personnel du compte root")
@@ -232,9 +237,14 @@ func TestReviewReasonsForKeysAndPorts(t *testing.T) {
 }
 
 // Scénarios de la relecture : un compte de service qui peut ouvrir une session, ou qui a un
-// mot de passe, n'est jamais « attendu ».
+// mot de passe, n'est jamais « attendu ». Une session s'ouvre par un mot de passe ou une clé :
+// svc1 en a une dans son dossier, svc2 dans le fichier que nomme AuthorizedKeysFile ; svc3,
+// verrouillé et sans clé, ne s'ouvre pas, quel que soit son shell.
 func TestOriginAccountsReviewScenarios(t *testing.T) {
 	files := map[string]string{
+		"/var/lib/svc1/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
+		"/etc/ssh/sshd_config":               "AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/cles/%u\n",
+		"/etc/ssh/cles/svc2":                 "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
 		"/etc/passwd": "root:x:0:0:root:/root:/bin/bash\n" +
 			"svc1:x:120:120::/var/lib/svc1:/home/x/nologin\n" + // programme de l'attaquant au nom rassurant
 			"svc2:x:121:121::/var/lib/svc2:/tmp/false\n" +
@@ -249,17 +259,17 @@ func TestOriginAccountsReviewScenarios(t *testing.T) {
 	obs := classified(t, CheckAccounts, files)
 	wantOrigin(t, obs, "user:svc1", false, "compte système avec un shell de connexion (/home/x/nologin)")
 	wantOrigin(t, obs, "user:svc2", false, "/tmp/false")
-	wantOrigin(t, obs, "user:svc3", false, "compte système avec un shell de connexion")
+	wantOrigin(t, obs, "user:svc3", true, "compte système (UID 122) avec le shell  : mot de passe verrouillé, aucune clé SSH")
 	wantOrigin(t, obs, "user:svc4", false, "mot de passe défini (ancien format ou inconnu)")
 	wantOrigin(t, obs, "user:svc5", true, "sans shell de connexion ni mot de passe") // « ! » en tête : verrouillé
 	wantOrigin(t, obs, "user:toor", false, "second compte avec les droits de root")
 	wantOrigin(t, obs, "user:sync", true, "compte système")
-	for _, k := range []string{"shell:svc1", "shell:svc2", "shell:svc3", "syspw:svc4", "uid0:toor"} {
+	for _, k := range []string{"shell:svc1", "shell:svc2", "syspw:svc4", "uid0:toor"} {
 		if o := find(obs, k); o == nil || o.Kind != KindRule {
 			t.Errorf("règle %s absente : %v", k, keys(obs))
 		}
 	}
-	for _, k := range []string{"shell:svc4", "shell:sync", "syspw:svc5"} {
+	for _, k := range []string{"shell:svc3", "shell:svc4", "shell:sync", "syspw:svc5"} {
 		if find(obs, k) != nil {
 			t.Errorf("règle %s levée à tort", k)
 		}

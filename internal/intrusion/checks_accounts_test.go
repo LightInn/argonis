@@ -23,13 +23,60 @@ func TestAccountsUID0Rule(t *testing.T) {
 }
 
 func TestAccountsServiceShellRule(t *testing.T) {
-	f := with(healthy(), map[string]string{"/etc/passwd": healthy()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthy()["/etc/shadow"] + "backdoor:!:1:::::\n"})
+	f := with(healthy(), map[string]string{
+		"/etc/passwd":                 healthy()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n",
+		"/etc/shadow":                 healthy()["/etc/shadow"] + "backdoor:!:1:::::\n",
+		"/var/x/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
+	})
 	obs := mustRun(t, CheckAccounts, f)
-	if o := find(obs, "shell:backdoor"); o == nil || o.Severity != SevHigh || o.Kind != KindRule {
+	if o := find(obs, "shell:backdoor"); o == nil || o.Severity != SevHigh || o.Kind != KindRule ||
+		o.Detail != "Shell : /bin/bash ; joignable par : 1 clé SSH dans /var/x/.ssh/authorized_keys" {
 		t.Fatalf("obs = %+v", o)
 	}
 	if find(obs, "shell:daemon") != nil {
 		t.Fatal("daemon a nologin : pas de règle")
+	}
+}
+
+// Le compte postgres de Debian 13 : bash, mot de passe verrouillé, aucune clé. Personne ne s'y
+// connecte : pas de règle, l'élément est attendu avec sa raison. La règle naît dès qu'une porte
+// s'ouvre, et dit laquelle : un mot de passe, une clé (dans le dossier, ou dans le fichier que
+// nomme AuthorizedKeysFile), des clés que donne AuthorizedKeysCommand, un fichier de clés
+// illisible.
+func TestServiceShellNeedsAWayIn(t *testing.T) {
+	base := with(healthy(), map[string]string{
+		"/etc/passwd": healthy()["/etc/passwd"] + "postgres:x:110:110:PostgreSQL administrator,,,:/var/lib/postgresql:/bin/bash\n",
+		"/etc/shadow": healthy()["/etc/shadow"] + "postgres:!:1:::::\n",
+	})
+	obs := mustRun(t, CheckAccounts, base)
+	if o := find(obs, "shell:postgres"); o != nil {
+		t.Fatalf("verrouillé et sans clé : pas de règle, %+v", o)
+	}
+	u := find(obs, "user:postgres")
+	if u == nil || !u.Expected || !u.Inert || u.Settles != "shell:postgres" ||
+		u.Reason != "compte du paquet postgresql (shell /bin/bash) : mot de passe verrouillé, aucune clé SSH" {
+		t.Fatalf("user:postgres = %+v", u)
+	}
+	for name, c := range map[string]struct {
+		files map[string]string
+		by    string
+	}{
+		"mot de passe posé": {map[string]string{"/etc/shadow": healthy()["/etc/shadow"] + "postgres:$y$j9T$abc:1:::::\n"}, "mot de passe défini"},
+		"clé ajoutée":       {map[string]string{"/var/lib/postgresql/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n"}, "1 clé SSH dans /var/lib/postgresql/.ssh/authorized_keys"},
+		"AuthorizedKeysFile": {map[string]string{
+			"/etc/ssh/sshd_config.d/cles.conf": "AuthorizedKeysFile /etc/ssh/cles/%u\n",
+			"/etc/ssh/cles/postgres":           "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n# commentaire\n",
+		}, "1 clé SSH dans /etc/ssh/cles/postgres"},
+		"AuthorizedKeysCommand": {map[string]string{"/etc/ssh/sshd_config": "AuthorizedKeysCommand /usr/local/bin/cles %u\n"}, "AuthorizedKeysCommand (/usr/local/bin/cles %u) peut lui donner des clés"},
+	} {
+		obs := mustRun(t, CheckAccounts, with(base, c.files))
+		o := find(obs, "shell:postgres")
+		if o == nil || o.Severity != SevMedium || o.Detail != "Shell : /bin/bash ; joignable par : "+c.by {
+			t.Errorf("%s : %+v", name, o)
+		}
+		if u := find(obs, "user:postgres"); u == nil || u.Expected || u.Settles != "" {
+			t.Errorf("%s : joignable, le compte n'est plus attendu : %+v", name, u)
+		}
 	}
 }
 
@@ -105,8 +152,8 @@ func TestKnownServiceLoginsAreMediumNotHigh(t *testing.T) {
 		"/home/git/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl dev\n",
 	})
 	obs := mustRun(t, CheckAccounts, f)
-	if o := find(obs, "shell:postgres"); o == nil || o.Severity != SevMedium {
-		t.Fatalf("postgres : %+v", o)
+	if o := find(obs, "shell:postgres"); o != nil {
+		t.Fatalf("postgres verrouillé et sans clé : pas de règle, %+v", o)
 	}
 	if o := find(obs, "shell:git"); o == nil || o.Severity != SevMedium {
 		t.Fatalf("git : %+v", o)
@@ -123,8 +170,8 @@ func TestKnownServiceLoginsAreMediumNotHigh(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("la clé du compte git doit être vue (moyenne) : %d", n)
 	}
-	// un compte inconnu reste une alerte haute
-	g := with(healthy(), map[string]string{"/etc/passwd": healthy()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthy()["/etc/shadow"] + "backdoor:!:1:::::\n"})
+	// un compte inconnu joignable reste une alerte haute
+	g := with(healthy(), map[string]string{"/etc/passwd": healthy()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthy()["/etc/shadow"] + "backdoor:$y$j9T$abc:1:::::\n"})
 	if o := find(mustRun(t, CheckAccounts, g), "shell:backdoor"); o == nil || o.Severity != SevHigh {
 		t.Fatalf("backdoor : %+v", o)
 	}

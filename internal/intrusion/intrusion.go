@@ -56,6 +56,10 @@ type Observation struct {
 	// Program : pour un port, le programme qui l'écoute (processus, unité, paquet, conteneur
 	// ou pod), lu à ce passage ; "" s'il ne se lit pas. Hors de l'empreinte (voir programs.go).
 	Program string
+	// Settles : la clé d'une règle de ce contrôle que cet état règle (« shell:postgres » pour un
+	// compte de service que rien ne rend joignable). Un signal encore ouvert de cette règle se
+	// clôt avec Reason pour raison, dans son historique.
+	Settles string
 	// Inert : l'élément ne donne par lui-même aucun accès (compte système sans shell ni mot de
 	// passe, groupe sans droit d'administration, port de la boucle locale). Avec un paquet qui
 	// livre le fichier tel quel, c'est la seule preuve qui rabaisse un ajout après validation :

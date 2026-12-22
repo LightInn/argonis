@@ -161,7 +161,7 @@ func TestSSHRootPasswordThenInstalledKey(t *testing.T) {
 	// garder ; fermer le mot de passe ne coupe pas qui a posé la sienne.
 	notYou, you, ok := strings.Cut(steps[0], " C'est vous (dépôt de votre clé à l'installation) : ")
 	if !ok || !strings.HasPrefix(notYou, "Ce n'est pas vous : cette clé a pu être posée par l'intrus. Retirez sa ligne de /root/.ssh/authorized_keys (ssh-keygen -lf /root/.ssh/authorized_keys") ||
-		!strings.Contains(notYou, "bloquez 203.0.113.5 au pare-feu (ufw deny from 203.0.113.5)") || !strings.Contains(notYou, "passwd -l root") ||
+		!strings.Contains(notYou, "bloquez 203.0.113.5 au pare-feu (nft add table inet argonis && ") || !strings.Contains(notYou, "passwd -l root") ||
 		!strings.HasPrefix(you, "fermez la connexion par mot de passe") || !strings.Contains(you, "PermitRootLogin prohibit-password") || !strings.Contains(you, "passwd -l root") {
 		t.Fatalf("remède : %q", steps[0])
 	}

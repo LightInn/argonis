@@ -186,7 +186,7 @@ var CheckSudoers = Check{ID: checkSudoers, Removal: true, Run: func(ctx context.
 var CheckStartup = Check{ID: "demarrage", Removal: true, Scope: scopeUnitEnv, Run: func(ctx context.Context, e *Env) ([]Observation, error) {
 	out, err := filesState(ctx, e, "demarrage", "startup:", "Fichier de démarrage ou d'accès : ", SevHigh,
 		[]string{
-			"/etc/rc.local", "/etc/ssh/sshd_config", "/etc/ld.so.conf",
+			"/etc/rc.local", sshdConfig, "/etc/ld.so.conf",
 			// Environnement de k3s, chargé par son unité (les fichiers absents sont ignorés).
 			"/etc/default/k3s", "/etc/default/k3s-agent", "/etc/sysconfig/k3s", "/etc/sysconfig/k3s-agent",
 		},

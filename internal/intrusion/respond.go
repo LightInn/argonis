@@ -83,6 +83,24 @@ func (on On) NotMe(check, key, path, pkg, program, change string, since time.Tim
 	}
 }
 
+// block : la commande qui coupe une adresse, avec nft, présent sur Debian 12 et 13 (ufw n'y est
+// pas installé d'office ; s'il gère le pare-feu, sa commande est dite à côté). La chaîne est
+// prise avant la traduction d'adresses de Docker : un port publié est coupé aussi. Rien n'est
+// gardé au redémarrage : c'est le temps de comprendre.
+func (on On) block(ip string) string {
+	return on.blockCmd(ip) + ", ou " + on.run("ufw deny from "+w(ip, phAddr)) + " si ufw gère le pare-feu"
+}
+
+// blockCmd : la commande nft de block.
+func (on On) blockCmd(ip string) string {
+	family := "ip"
+	if strings.Contains(ip, ":") {
+		family = "ip6"
+	}
+	return on.run("nft add table inet argonis && nft add chain inet argonis bloque \"{ type filter hook prerouting priority -150 ; }\" && nft add rule inet argonis bloque " +
+		family + " saddr " + w(ip, phAddr) + " drop")
+}
+
 // quarantine : la commande qui met un fichier de côté sans l'exécuter ni l'effacer.
 func (on On) quarantine(path string) string {
 	return on.run("mkdir -p /root/quarantaine && mv " + w(path, phPath) + " /root/quarantaine/")
@@ -193,14 +211,14 @@ var cutters = map[string]func(access) string{
 					a.on.run("systemctl reload ssh") + " ; verrouillez le mot de passe de root (" + a.on.run("passwd -l root") + ")"
 				return "Ce n'est pas vous : cette clé a pu être posée par l'intrus. Retirez sa ligne de " + a.path + " (" +
 					a.on.run("ssh-keygen -lf "+w(a.path, phPath)) + " donne l'empreinte de chaque ligne, à comparer à celle du signal), puis coupez l'accès : bloquez " +
-					ip + " au pare-feu (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ") et " + closePw +
+					ip + " au pare-feu (" + a.on.block(ip) + ") et " + closePw +
 					". C'est vous (dépôt de votre clé à l'installation) : " + closePw + " ; les clés et sudo restent."
 			}
 		}
 		if !ok {
 			return ""
 		}
-		return "Coupez l'accès : bloquez " + ip + " au pare-feu (" + a.on.run("ufw deny from "+w(ip, phAddr)) + ") et verrouillez le compte " + user + " (" + a.on.run("usermod -L "+w(user, phAccount)) + ") le temps de comprendre."
+		return "Coupez l'accès : bloquez " + ip + " au pare-feu (" + a.on.block(ip) + ") et verrouillez le compte " + user + " (" + a.on.run("usermod -L "+w(user, phAccount)) + ") le temps de comprendre."
 	},
 }
 
@@ -237,7 +255,10 @@ func verify(check, key, path, pkg string) string {
 		if kind == kindGroup {
 			return "getent group " + w(name, phGroup)
 		}
-		return "getent passwd " + w(name, phAccount) + " && passwd -S " + w(name, phAccount) + " && last -n 5 " + w(name, phAccount)
+		// Ni last ni lastlog : Debian 13 n'a plus wtmp. Le journal garde les connexions SSH et
+		// les sessions (su, sudo -i, cron) du compte, sur Debian 12 comme 13.
+		n := w(name, phAccount)
+		return "getent passwd " + n + " && passwd -S " + n + ` && journalctl --since -30d --no-pager -n 5 -g "Accepted [^ ]+ for ` + n + ` from|session opened for user ` + n + `[( ]"`
 	case checkSSHKeys:
 		return "ssh-keygen -lf " + w(path, phPath)
 	case checkSystemd:
@@ -291,7 +312,7 @@ func (on On) IfNotMine(check, key, path, program string) string {
 		return "trouvez le programme qui écoute (" + on.run("ss -lntup "+portFilter(key)) + ") et arrêtez-le"
 	case check == checkSSHLogins:
 		user, ip, _ := strings.Cut(name, "@")
-		return "bloquez " + ip + " (" + on.run("ufw deny from "+w(ip, phAddr)) + ") et changez les clés de " + user
+		return "bloquez " + ip + " (" + on.block(ip) + ") et changez les clés de " + user
 	case path != "":
 		// Fichiers : le conseil propre au contrôle (visudo pour sudoers, le paquet s'il y en a un).
 		u := on.cutAccess(check, key, path, "", "", "added")

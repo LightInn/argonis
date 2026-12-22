@@ -80,7 +80,7 @@ func LotOf(check, key, path, reason string, expected bool) (id, part string) {
 // de sshd) se relit seul, quelle que soit son origine présumée.
 func givesAccess(check, path string) bool {
 	return check == checkSSHKeys || check == checkSudoers || strings.HasPrefix(path, "/etc/pam.d/") ||
-		path == "/etc/ssh/sshd_config" || strings.HasPrefix(path, "/etc/ssh/sshd_config.d/")
+		path == sshdConfig || strings.HasPrefix(path, "/etc/ssh/sshd_config.d/")
 }
 
 // TakesOver : un ajout qui donne la main sur la machine, une clé SSH sur root ou un nouveau

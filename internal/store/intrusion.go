@@ -96,6 +96,7 @@ type IntrusionObs struct {
 	Reason   string
 	Package  string // paquet qui livre ce fichier, s'il est connu
 	Program  string // pour un port, le programme qui l'écoute (intrusion.Observation), hors de l'empreinte
+	Settles  string // clé de la règle que cet état règle : son signal ouvert se clôt avec Reason (intrusion.Observation)
 	Inert    bool   // ne donne par lui-même aucun accès (voir intrusion.Observation)
 	Since    int    // périmètre depuis lequel ce genre d'élément est suivi (intrusion.Observation)
 }
@@ -209,7 +210,7 @@ func (s *Store) RecordIntrusionScoped(ctx context.Context, node string, ran map[
 				states = append(states, o)
 			}
 		}
-		f1, err := recordRules(ctx, tx, node, id, rules, ts(now))
+		f1, err := recordRules(ctx, tx, node, id, rules, settledBy(states), ts(now))
 		if err != nil {
 			return nil, err
 		}
@@ -286,14 +287,27 @@ func describe(detail, reason, path string, size int64, mtime string) string {
 }
 
 // closeStale ferme les signaux ouverts de ce contrôle (changements donnés) qui ne sont plus d'actualité.
-func closeStale(ctx context.Context, tx *sql.Tx, node, check string, rule bool, keep map[string]bool, now string) error {
+// settledBy : règle → pourquoi elle ne vaut plus, d'après les états qui la règlent (Settles).
+func settledBy(states []IntrusionObs) map[string]string {
+	out := map[string]string{}
+	for _, o := range states {
+		if o.Settles != "" {
+			out[o.Settles] = o.Reason
+		}
+	}
+	return out
+}
+
+// closeStale clôt les signaux ouverts du contrôle qui n'ont plus lieu. settled : pour une règle,
+// pourquoi elle ne vaut plus, gardé comme note du signal clos (son historique).
+func closeStale(ctx context.Context, tx *sql.Tx, node, check string, rule bool, keep map[string]bool, settled map[string]string, now string) error {
 	q := `SELECT id, key, change FROM intrusion_signals WHERE node=? AND check_id=? AND closed_at='' AND change`
 	if rule {
 		q += `='rule'`
 	} else {
 		q += `!='rule'`
 	}
-	var stale []int64
+	stale := map[int64]string{} // signal → note de clôture ("" : aucune)
 	if err := eachRow(ctx, tx, func(rows *sql.Rows) error {
 		var id int64
 		var key, change string
@@ -301,21 +315,34 @@ func closeStale(ctx context.Context, tx *sql.Tx, node, check string, rule bool, 
 			return err
 		}
 		if !keep[key+"\x00"+change] {
-			stale = append(stale, id)
+			stale[id] = ""
+			if r, ok := settled[key]; ok && rule {
+				stale[id] = "clos seul : " + r
+			}
 		}
 		return nil
 	}, q, node, check); err != nil {
 		return err
 	}
-	for _, id := range stale {
-		if _, err := tx.ExecContext(ctx, `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, now, id); err != nil {
+	for id, note := range stale {
+		if err := closeSignal(ctx, tx, id, note, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []IntrusionObs, now string) ([]IntrusionSignal, error) {
+// closeSignal clôt un signal ; note, si elle n'est pas vide, dit pourquoi dans son suivi.
+func closeSignal(ctx context.Context, tx *sql.Tx, id int64, note, now string) error {
+	q, args := `UPDATE intrusion_signals SET closed_at=? WHERE id=?`, []any{now, id}
+	if note != "" {
+		q, args = `UPDATE intrusion_signals SET closed_at=?, status_note=? WHERE id=?`, []any{now, note, id}
+	}
+	_, err := tx.ExecContext(ctx, q, args...)
+	return err
+}
+
+func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []IntrusionObs, settled map[string]string, now string) ([]IntrusionSignal, error) {
 	var fresh []IntrusionSignal
 	keep := map[string]bool{}
 	for _, o := range rules {
@@ -328,7 +355,7 @@ func recordRules(ctx context.Context, tx *sql.Tx, node, check string, rules []In
 			fresh = append(fresh, sig)
 		}
 	}
-	return fresh, closeStale(ctx, tx, node, check, true, keep, now)
+	return fresh, closeStale(ctx, tx, node, check, true, keep, settled, now)
 }
 
 type baseRow struct {
@@ -379,7 +406,7 @@ func recordStates(ctx context.Context, tx *sql.Tx, node, check string, removal b
 			return nil, err
 		}
 	}
-	return st.fresh, closeStale(ctx, tx, node, check, false, st.keep, now)
+	return st.fresh, closeStale(ctx, tx, node, check, false, st.keep, nil, now)
 }
 
 // stateCheck compare l'état observé d'un contrôle (obs) à sa référence (rows).

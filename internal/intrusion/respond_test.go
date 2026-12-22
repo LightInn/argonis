@@ -131,7 +131,9 @@ func TestRemediesNeverRunValues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{"usermod", "loginctl", "mkdir", "mv", "systemctl", "ssh-keygen", "ufw", "getent", "passwd", "last", "ls", "stat", "journalctl", "gpasswd"} {
+	// Ni last ni lastlog : Debian 13 ne les a plus (wtmp retiré). Une commande qui les appelle
+	// échoue ici comme chez l'utilisateur (« command not found »).
+	for _, p := range []string{"usermod", "loginctl", "mkdir", "mv", "systemctl", "ssh-keygen", "ufw", "getent", "passwd", "ls", "stat", "journalctl", "gpasswd", "nft"} {
 		stub(p, "exit 0")
 	}
 	stub("incus", `shift 3; exec "$@"`) // incus exec web1 -- <commande>
@@ -165,6 +167,7 @@ func TestRemediesNeverRunValues(t *testing.T) {
 			run("vérifier un illisible", on.Verify("cron", "illisible:/etc/cron.d/"+bad, "/etc/cron.d/"+bad, ""))
 			run("vérifier une connexion", on.Verify("connexions-ssh", "ssh:"+bad+"@198.51.100.7", "", ""))
 			run("verrouiller", on.run("usermod -L -e 1 "+w(bad, phAccount)))
+			run("bloquer", on.blockCmd(bad))
 			run("quarantaine", on.quarantine("/etc/cron.d/"+bad))
 			if got := on.quarantine("/etc/cron.d/" + bad); !strings.Contains(got, "mv <chemin exact> /root") {
 				t.Errorf("une valeur à protéger devient son gabarit : %q", got)
@@ -183,6 +186,13 @@ func TestRemediesNeverRunValues(t *testing.T) {
 				}
 			}
 		}
+	}
+	// Les commandes des remèdes se lancent telles quelles, sous sh comme sous fish.
+	for _, cmd := range []string{
+		On("").Verify("comptes", "user:postgres", "", ""), On("").blockCmd("198.51.100.7"), On("").blockCmd("2001:db8::7"),
+		On("incus exec web1").Verify("comptes", "user:postgres", "", ""), On("incus exec web1").blockCmd("2001:db8::7"),
+	} {
+		run("commande ordinaire", cmd)
 	}
 	if got := On("").run("usermod -L -e 1 " + w("bob", phAccount)); got != "usermod -L -e 1 bob" {
 		t.Errorf("un nom ordinaire reste tel quel : %q", got)

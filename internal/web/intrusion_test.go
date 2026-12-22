@@ -372,7 +372,7 @@ func TestIntrusionsFleetReview(t *testing.T) {
 		"<b>1 machine saine, 3 à valider</b>",
 		"Références à valider sur 3 machines",
 		"Compte root</td><td data-label=\"Pourquoi le regarder\" class=\"small\">root : shell /bin/bash, mot de passe verrouillé<div class=\"muted\">Si ce n&#39;est pas vous : verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2, web-3</td>",
-		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous<div class=\"muted\">Si ce n&#39;est pas vous : bloquez 203.0.113.10 (ufw deny from 203.0.113.10) et changez les clés de debian.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
+		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous<div class=\"muted\">Si ce n&#39;est pas vous : bloquez 203.0.113.10 (nft add table inet argonis &amp;&amp; nft add chain inet argonis bloque &#34;{ type filter hook prerouting priority -150 ; }&#34; &amp;&amp; nft add rule inet argonis bloque ip saddr 203.0.113.10 drop, ou ufw deny from 203.0.113.10 si ufw gère le pare-feu) et changez les clés de debian.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
 		"Propre à web-3", intrusiontest.KeyFingerprint(intrusiontest.PubKey(9, "deploy@ci")),
 		"Valider les références des 3 machines",
 	} {

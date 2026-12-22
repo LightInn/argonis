@@ -40,6 +40,7 @@ type IntrusionObs struct {
 	Reason      string    `json:"reason,omitempty"`
 	Package     string    `json:"package,omitempty"`
 	Program     string    `json:"program,omitempty"` // ajouté : absent d'un secondaire plus ancien
+	Settles     string    `json:"settles,omitempty"` // ajouté : la règle que cet état règle (intrusion.Observation)
 	Inert       bool      `json:"inert,omitempty"`
 	Since       int       `json:"since,omitempty"`
 }

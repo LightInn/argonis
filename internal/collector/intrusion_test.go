@@ -224,9 +224,12 @@ func TestIntrusionAlertThreshold(t *testing.T) {
 	src := &fakeIntrusionSource{}
 	src.set(IntrusionTarget{Node: "infra.vm1", Reader: intrusion.NewMemReader(fsWith(map[string]string{
 		"/etc/passwd": healthyFS()["/etc/passwd"] + "backdoor:x:998:998::/var/x:/bin/bash\n", "/etc/shadow": healthyFS()["/etc/shadow"] + "backdoor:!:1:::::\n",
+		// Un shell ne vaut une règle que si quelque chose ouvre le compte : ici, une clé.
+		"/var/x/.ssh/authorized_keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x\n",
 	}))})
 	c, st, al := newIntrusionCollector(t, src)
 	c.IntrusionAlertMin = "critique"
+	c.IntrusionChecks = []intrusion.Check{intrusion.CheckAccounts} // la clé, vue aussi par les clés SSH, ferait un second signal
 	c.runIntrusion(context.Background())
 	if sigs, _ := st.IntrusionSignals(context.Background(), store.WholeFleet, "", false); len(sigs) != 1 || sigs[0].Severity != "haute" {
 		t.Fatalf("signaux = %+v", sigs)
@@ -503,8 +506,10 @@ func TestIntrusionAlertOnePerMachine(t *testing.T) {
 // seul message pour le tour, jamais une rafale. Ensuite, une machine qui change : son alerte.
 func TestIntrusionAlertsNeverBurst(t *testing.T) {
 	src := &fakeIntrusionSource{}
+	// toor a son propre dossier : la clé ajoutée à root plus bas ne l'ouvre pas (dans /root, elle
+	// l'ouvrirait aussi, et ce serait elle le signal le plus grave).
 	toor := fsWith(map[string]string{
-		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/root:/bin/sh\n",
+		"/etc/passwd": healthyFS()["/etc/passwd"] + "toor:x:0:0::/var/toor:/bin/sh\n",
 		"/etc/shadow": healthyFS()["/etc/shadow"] + "toor:!:1:::::\n",
 	})
 	readers := map[string]*intrusion.MemReader{}

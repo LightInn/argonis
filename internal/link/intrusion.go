@@ -82,7 +82,7 @@ func checkObs(o *report.IntrusionObs, ran map[string]bool) error {
 	if !intrusionKinds[o.Kind] || !intrusionSeverities[o.Severity] || o.Key == "" {
 		return fmt.Errorf("observation invalide (%q, %q)", clip(o.Kind), clip(o.Severity))
 	}
-	for _, f := range []*string{&o.Key, &o.Title, &o.Detail, &o.Fingerprint, &o.Path, &o.Reason, &o.Package, &o.Program} {
+	for _, f := range []*string{&o.Key, &o.Title, &o.Detail, &o.Fingerprint, &o.Path, &o.Reason, &o.Package, &o.Program, &o.Settles} {
 		*f = bound(*f)
 	}
 	return nil

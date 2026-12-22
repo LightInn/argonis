@@ -266,7 +266,7 @@ func IntrusionPass(ctx context.Context, reader intrusion.Reader, checks []intrus
 			Check: o.Check, Key: o.Key, Kind: string(o.Kind), Severity: string(o.Severity), Title: o.Title,
 			Detail: o.Detail, Fingerprint: o.Fingerprint, Path: o.Path, Size: o.Size, ModTime: o.ModTime,
 			Expected: o.Expected, Reason: o.Reason, Package: o.Package, Inert: o.Inert, Since: o.Since,
-			Program: o.Program,
+			Program: o.Program, Settles: o.Settles,
 		}
 	}
 	return rep, res

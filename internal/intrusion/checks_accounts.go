@@ -106,12 +106,25 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 	rule := func(key string, sev Severity, title, detail string) {
 		out = append(out, Observation{Check: checkAccounts, Key: key, Kind: KindRule, Severity: sev, Title: title, Detail: detail})
 	}
+	var keys *sshdKeys // lus au premier compte de service à shell
 	for _, a := range accs {
 		if a.uid == 0 && a.name != rootUser {
 			rule("uid0:"+a.name, SevCritical, "Compte "+a.name+" avec les droits de root (UID 0)", "Un compte autre que root a l'identifiant 0.")
 		}
+		p, known := pw[a.name]
+		unreachable := false
 		if a.isService() && shellAllowsLogin(a.shell) {
-			rule("shell:"+a.name, a.loginSeverity(), "Compte de service "+a.name+" avec un shell de connexion", "Shell : "+a.shell)
+			if keys == nil {
+				k := readSSHDKeys(ctx, e)
+				keys = &k
+			}
+			// Un shell ne sert que si quelque chose ouvre le compte : la règle le dit.
+			if by := reach(ctx, e, a, p, known, keys); len(by) > 0 {
+				rule("shell:"+a.name, a.loginSeverity(), "Compte de service "+a.name+" avec un shell de connexion",
+					"Shell : "+a.shell+" ; joignable par : "+strings.Join(by, ", "))
+			} else {
+				unreachable = true
+			}
 		}
 		if p, ok := pw[a.name]; ok {
 			if p == "" {
@@ -120,14 +133,18 @@ var CheckAccounts = Check{ID: checkAccounts, Removal: true, Run: func(ctx contex
 				rule("syspw:"+a.name, SevHigh, "Compte de service "+a.name+" avec un mot de passe défini", "Un compte système n'a normalement pas de mot de passe.")
 			}
 		}
-		p, known := pw[a.name]
-		expected, reason := accountOrigin(a, p, known)
+		expected, reason := accountOrigin(a, p, known, unreachable)
+		settles := ""
+		if unreachable {
+			settles = "shell:" + a.name
+		}
 		out = append(out, Observation{
 			Check: checkAccounts, Key: "user:" + a.name, Kind: KindState, Severity: SevHigh,
 			Title:       "Compte " + a.name,
 			Detail:      fmt.Sprintf("uid %d, gid %d, dossier %s, shell %s", a.uid, a.gid, a.home, a.shell),
 			Fingerprint: fmt.Sprintf("%d:%d:%s:%s", a.uid, a.gid, a.home, a.shell),
 			Expected:    expected, Reason: reason, Inert: expected, // sans shell ni droit d'administration
+			Settles: settles,
 		})
 	}
 	primary := map[string]int{} // compte → son groupe principal
@@ -177,13 +194,17 @@ func passwordState(p string, known bool) string {
 }
 
 // accountOrigin : un compte système (UID < 1000) sans shell de connexion ni mot de passe est
-// attendu ; tout compte qui peut ouvrir une session mérite un regard, root compris.
-func accountOrigin(a account, pw string, known bool) (bool, string) {
+// attendu, comme un compte de service à shell que rien ne rend joignable (unreachable : mot de
+// passe verrouillé, aucune clé) ; tout compte qui peut ouvrir une session mérite un regard, root
+// compris.
+func accountOrigin(a account, pw string, known, unreachable bool) (bool, string) {
 	pass := passwordState(pw, known)
 	locked := known && passwordLocked(pw)
 	switch {
 	case a.uid == 0 && a.name != rootUser:
 		return false, "second compte avec les droits de root (UID 0)"
+	case a.isService() && unreachable:
+		return true, unreachableReason(a)
 	case a.isService() && !shellAllowsLogin(a.shell) && locked:
 		return true, fmt.Sprintf("compte système (UID %d), sans shell de connexion ni mot de passe", a.uid)
 	case a.name == rootUser:

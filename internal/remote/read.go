@@ -121,6 +121,8 @@ type Summary struct {
 	Folders []Folder `json:"folders,omitempty"`
 	// Folder : le dossier auquel la réponse est restreinte (?folder=), "" : aucun.
 	Folder string `json:"folder,omitempty"`
+	// Units (v0.22) : ce que compte chaque nombre (voir units.go).
+	Units map[string]string `json:"units"`
 }
 
 // Folder résume un dossier.
@@ -263,7 +265,7 @@ func BuildSummary(ctx context.Context, st *store.Store, instance, version string
 	now := time.Now()
 	out := Summary{
 		Instance: instance, Version: version, GeneratedAt: now.UTC(), Counts: countsOf(ov.Counts),
-		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{},
+		Relevant: countsOf(ov.Relevant), Noise: ov.Noise, UrgentRel: ov.UrgentRelevant, Urgent: ov.Urgent, Exploited: ov.Exploited, Dismissed: ov.Dismissed, Nodes: []Node{}, Targets: []Target{}, Units: summaryUnits,
 	}
 	if err := addFleet(ctx, st, &out, now); err != nil {
 		return Summary{}, err

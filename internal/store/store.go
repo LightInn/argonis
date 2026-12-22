@@ -222,7 +222,7 @@ func open(ctx context.Context, path string, wait *patience) (*Store, error) {
 // quelque chose à faire, et une étape refusée faute de verrou n'a rien écrit : la relancer
 // est sans risque.
 func prepareDB(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+exposureDecisionSchema+intrusionSchema+intrusionQueueSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+kubeCoverageSchema+scanSourcesSchema+genSchema()); err != nil {
+	if _, err := db.ExecContext(ctx, schema+devicesSchema+passkeysSchema+accessSchema+intelSchema+triageSchema+actionDecisionSchema+exposureDecisionSchema+intrusionSchema+intrusionQueueSchema+repoPRsSchema+metaSchema+bumpsSchema+latestVersionsSchema+nodeAlertsSchema+announceSchema+historySchema+historyTargetsSchema+servicesSchema+distroSchema+fleetSchema+cpeSchema+ubuntuSchema+listenSchema+autoUpdatesSchema+redeploySchema+recheckSchema+kubeCoverageSchema+scanSourcesSchema+genSchema()); err != nil {
 		return fmt.Errorf("store: création du schéma: %w", err)
 	}
 	if err := seedGen(ctx, db); err != nil {
@@ -326,6 +326,12 @@ var columnMigrations = []columnMigration{
 		`UPDATE feeds SET fetched_at = '' WHERE name = 'kev'`,
 	}},
 	addColumn("targets", "livepatch", `TEXT NOT NULL DEFAULT ''`),
+	// Historique : ce qui explique une nouvelle, et les événements qui en comptent plusieurs.
+	addColumn("history_events", "cause", `TEXT NOT NULL DEFAULT ''`),
+	addColumn("history_events", "count", `INTEGER NOT NULL DEFAULT 0`),
+	addColumn("history_events", "count_relevant", `INTEGER NOT NULL DEFAULT 0`),
+	// Dernier inventaire différent du précédent (scanned_at bouge aussi quand rien n'a changé).
+	addColumn("sources", "changed_at", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("latest_versions", "series", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "detail", `TEXT NOT NULL DEFAULT ''`),
 	addColumn("intrusion_baselines", "package", `TEXT NOT NULL DEFAULT ''`),
@@ -1022,8 +1028,8 @@ func writePackages(ctx context.Context, tx *sql.Tx, source string, pkgs []Pkg, i
 	for _, p := range pkgs {
 		distinct[PkgKey{p.Ecosystem, p.Name, p.Version}] = true
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, error, pkg_count, inv_v, go_devel) VALUES (?, ?, '', ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id, scanned_at, changed_at, error, pkg_count, inv_v, go_devel) VALUES (?1, ?2, ?2, '', ?3, ?4, ?5)
+		ON CONFLICT(id) DO UPDATE SET scanned_at=excluded.scanned_at, changed_at=excluded.changed_at, error='', pkg_count=excluded.pkg_count, inv_v=excluded.inv_v,
 		go_devel=excluded.go_devel`,
 		source, now(), len(distinct), inv, goDevel(pkgs)); err != nil {
 		return err

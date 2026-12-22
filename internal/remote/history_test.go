@@ -34,7 +34,7 @@ func TestHistoryAPI(t *testing.T) {
 	}
 	tok := e.session()
 	code, out := e.call("GET", "/api/v1/history", tok, nil)
-	if code != 200 || out["since"] != "" || len(out["events"].([]any)) != 0 || len(out["days"].([]any)) != 30 {
+	if code != 200 || out["since"] != "" || len(out["events"].([]any)) != 0 || len(out["days"].([]any)) != 0 {
 		t.Fatalf("avant tout suivi : %d %v", code, out)
 	}
 
@@ -44,6 +44,12 @@ func TestHistoryAPI(t *testing.T) {
 	must(e.st.RecordHistory(ctx)) // la faille disparaît : corrigée
 
 	_, out = e.call("GET", "/api/v1/history?period=all", tok, nil)
+	if days := out["days"].([]any); len(days) != 1 { // le suivi a commencé aujourd'hui
+		t.Errorf("jours : %v", days)
+	}
+	if u := out["units"].(map[string]any); u["open"] != "finding" || u["new"] != "event" {
+		t.Errorf("unités : %v", u)
+	}
 	evs := out["events"].([]any)
 	if out["since"] == "" || len(evs) != 1 {
 		t.Fatalf("journal : %v", out)

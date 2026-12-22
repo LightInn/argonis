@@ -25,6 +25,8 @@ type History struct {
 	Events          []HistoryEvent `json:"events"`
 	More            bool           `json:"more"`
 	UTCOffset       int            `json:"utc_offset_minutes"` // décalage de l'heure du serveur, qui découpe les jours
+	// Units (v0.22) : ce que compte chaque nombre (voir units.go).
+	Units map[string]string `json:"units"`
 }
 
 // HistoryTotals compte les événements d'une période (failles pertinentes).
@@ -35,6 +37,10 @@ type HistoryTotals struct {
 	Gone     int `json:"gone"`
 	Triaged  int `json:"triaged"`
 	Urgent   int `json:"urgent"`
+	// Added, Known (v0.22) : cibles ajoutées ou de retour, et failles venues avec elles ou qu'une
+	// nouvelle version d'Argonis reconnaît ; ni les unes ni les autres ne sont dans New.
+	Added int `json:"targets_added"`
+	Known int `json:"known"`
 }
 
 // HistoryDay résume une journée (heure locale du serveur).
@@ -46,6 +52,8 @@ type HistoryDay struct {
 	Triaged     int    `json:"triaged"`
 	Open        int    `json:"open"` // -1 : inconnu
 	Urgent      int    `json:"urgent"`
+	Added       int    `json:"targets_added"` // v0.22, comme HistoryTotals
+	Known       int    `json:"known"`
 }
 
 // HistoryEvent est une ligne du journal.
@@ -73,6 +81,12 @@ type HistoryEvent struct {
 	// target_id et vuln_id sont alors vides.
 	ActionID    string `json:"action_id,omitempty"`
 	ActionTitle string `json:"action_title,omitempty"`
+	// Cause (v0.22) : ce qui explique une nouvelle (advisory, package) ou une cible ajoutée (back).
+	Cause      string `json:"cause,omitempty"`
+	CauseLabel string `json:"cause_label,omitempty"`
+	// Count, CountRelevant (v0.22) : les failles que compte un événement added ou widened.
+	Count         int `json:"count,omitempty"`
+	CountRelevant int `json:"count_relevant,omitempty"`
 }
 
 func rfc(t time.Time) string {
@@ -83,7 +97,7 @@ func rfc(t time.Time) string {
 }
 
 func totals(t store.HistoryTotals) HistoryTotals {
-	return HistoryTotals{New: t.New, Resolved: t.Resolved, Fixed: t.Fixed, Gone: t.Gone, Triaged: t.Triaged, Urgent: t.Urgent}
+	return HistoryTotals{New: t.New, Resolved: t.Resolved, Fixed: t.Fixed, Gone: t.Gone, Triaged: t.Triaged, Urgent: t.Urgent, Added: t.Added, Known: t.Known}
 }
 
 // HistoryOf met l'historique au format de l'API.
@@ -91,12 +105,12 @@ func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) Histo
 	h := History{
 		Since: rfc(st.Since), Today: totals(st.Today), Week: totals(st.Week), Month: totals(st.Month),
 		Open: st.Open, Urgent: st.Urgent, MedianFixHours: st.MedianFixAge.Hours(), OpenedThisWeek: st.OpenedThisWeek,
-		ResolvedAllTime: st.ResolvedAllTime, Days: []HistoryDay{}, Events: []HistoryEvent{}, More: more,
+		ResolvedAllTime: st.ResolvedAllTime, Days: []HistoryDay{}, Events: []HistoryEvent{}, More: more, Units: historyUnits,
 	}
 	for _, d := range st.Days {
 		h.Days = append(h.Days, HistoryDay{
 			Day: d.Day.Format(time.DateOnly), New: d.New, NewSeverity: d.NewSeverity,
-			Resolved: d.Resolved, Triaged: d.Triaged, Open: d.Open, Urgent: d.Urgent,
+			Resolved: d.Resolved, Triaged: d.Triaged, Open: d.Open, Urgent: d.Urgent, Added: d.Added, Known: d.Known,
 		})
 	}
 	for _, e := range evs {
@@ -105,6 +119,7 @@ func HistoryOf(st store.HistoryStats, evs []store.HistoryEvent, more bool) Histo
 			Project: e.Project, VulnID: e.VulnID, Package: e.Package, Version: e.Version, ToVersion: e.ToVersion,
 			Severity: e.Severity, Priority: e.Priority, Relevance: e.Relevance, KEV: e.KEV, OpenedAt: rfc(e.OpenedAt),
 			OpenHours: e.Open().Hours(), Status: e.Status, Note: e.Note, ActionID: e.ActionID, ActionTitle: e.ActionTitle,
+			Cause: e.Cause, CauseLabel: store.CauseLabel(e.Cause), Count: e.Count, CountRelevant: e.CountRelevant,
 		}
 		if e.Kind != store.EventTriage {
 			x.PriorityLevel = store.PriorityLevel(e.Priority)

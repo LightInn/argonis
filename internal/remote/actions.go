@@ -42,6 +42,8 @@ type Plan struct {
 	// WaitingFollowed (v0.18) : parmi waiting, les failles qui attendent sur un système encore
 	// suivi : un correctif peut venir. Une faille peut compter ici et dans WaitingNever.
 	WaitingFollowed int `json:"waiting_followed"`
+	// Units (v0.22) : ce que compte chaque nombre (voir units.go).
+	Units map[string]string `json:"units"`
 }
 
 // ActionRestart : la machine attend un redémarrage (reboot, demandé par packages quand la
@@ -350,7 +352,7 @@ func PlanOf(p store.ActionPlan) Plan {
 	p.Actions = slices.Clone(p.Actions)
 	store.ReadyFirst(p.Actions)
 	out := Plan{
-		Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided, WaitingNever: p.WaitingNever, WaitingNeverPaid: p.WaitingNeverPaid,
+		Units: planUnits, Actions: []Action{}, Urgent: p.Urgent, Open: p.Open, Fixable: p.Fixable, Waiting: p.Waiting, WaitingExploited: p.WaitingExploited, Ready: store.ReadyCount(p.Actions), NoRepo: p.NoRepo, Kernels: []KernelState{}, Decided: p.Decided, WaitingNever: p.WaitingNever, WaitingNeverPaid: p.WaitingNeverPaid,
 		WaitingFollowed: p.WaitingFollowed,
 	}
 	for _, k := range p.Kernels {

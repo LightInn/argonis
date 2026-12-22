@@ -305,6 +305,7 @@ func intrusionAlerts(all []store.IntrusionSignal) []alertItem {
 
 // newVulnAlerts : les failles critiques et les failles exploitées apparues (24 h).
 func newVulnAlerts(evs []store.HistoryEvent) []alertItem {
+	evs = slices.DeleteFunc(evs, func(e store.HistoryEvent) bool { return e.Kind != store.EventNew })
 	crit, kev := 0, 0
 	for _, e := range evs {
 		if e.Severity == osv.Critical {

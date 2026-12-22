@@ -92,6 +92,10 @@ func EventLabel(kind string) string {
 		return "avis révisé"
 	case EventTriage:
 		return "décision"
+	case EventAdded:
+		return "cible ajoutée"
+	case EventWidened:
+		return "détection élargie"
 	}
 	return kind
 }
@@ -109,6 +113,7 @@ type historyRow struct {
 	version, name, project, severity, relevance, opened string
 	priority                                            int
 	kev                                                 bool
+	published                                           time.Time // parution de l'avis (constats présents seulement)
 }
 
 // sameRow : les colonnes suivies de la ligne sont identiques (rien à réécrire).
@@ -144,6 +149,15 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 	if h.old, err = s.historyOpen(ctx, len(h.cur)); err != nil {
 		return err
 	}
+	since, err := s.Meta(ctx, MetaHistorySince)
+	if err != nil {
+		return err
+	}
+	h.ts, h.first = now(), since == ""
+	if err := h.loadTargets(ctx, s); err != nil {
+		return err
+	}
+	h.skipWaiting()
 	// Ce qui est installé maintenant ne sert qu'à dire pourquoi une faille a disparu : on ne
 	// lit les paquets de toutes les cibles que s'il y en a une.
 	if h.anyGone() {
@@ -151,16 +165,16 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 			return err
 		}
 	}
-	since, err := s.Meta(ctx, MetaHistorySince)
-	if err != nil {
+	gone, opened := h.planGone()
+	if err := h.restoreOpened(ctx, s, opened); err != nil {
 		return err
 	}
-	h.ts, h.first = now(), since == ""
 	// Chaque constat qui change s'écrit d'un bloc (son événement et sa ligne), par lots : une
 	// analyse qui fait apparaître des milliers de constats (premier envoi d'un secondaire) ne
 	// tient pas le verrou d'écriture d'un seul tenant, et une écriture interrompue reste juste
 	// (un constat déjà écrit ne sera pas compté deux fois, les autres le seront au passage suivant).
-	ops := h.plan()
+	ops := h.plan(gone, opened)
+	h.addedTargets()
 	if err := s.batched(ctx, len(ops), func(tx *sql.Tx, i int) error { return h.apply(ctx, tx, ops[i]) }); err != nil {
 		return err
 	}
@@ -170,8 +184,8 @@ func (s *Store) RecordHistory(ctx context.Context) error {
 			h.ts[:10], h.day.open, h.day.relevant, h.day.urgent, h.day.kev, h.day.fixable); err != nil {
 			return err
 		}
-		if !h.first {
-			return nil
+		if err := h.closeTargets(ctx, tx); err != nil || !h.first {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, MetaHistorySince, h.ts)
 		return err
@@ -187,6 +201,16 @@ type historyRun struct {
 	folded    map[foldKey]bool       // avis groupés que leurs CVE remplacent
 	ts        string                 // horodatage de ce passage
 	first     bool                   // toute première analyse : on retient l'état sans rien inscrire
+
+	// Voir history_targets.go.
+	known             map[string]string // cible suivie → date de sa disparition ("" : présente)
+	stable            map[string]bool   // les mêmes, sous leur nom stable
+	analysed, waiting map[string]bool   // cibles présentes : rapprochées, ou en attente de l'être
+	version           string            // d'Argonis, au dernier rapprochement
+	upgraded          bool              // elle a changé depuis le passage précédent
+	last              time.Time         // passage précédent
+	tallies           map[[2]string]*tally
+	versions          map[[4]string]bool
 }
 
 // current lit les constats présents, une ligne par cible, faille et paquet, et compte ceux du jour.
@@ -203,7 +227,7 @@ func (h *historyRun) current(sn *snapshot) {
 		}
 		h.cur[k] = &historyRow{
 			historyKey: k, version: f.Version, name: cmpName(f), project: f.Project, severity: f.Severity,
-			relevance: f.Relevance, priority: f.Priority, kev: f.KEV,
+			relevance: f.Relevance, priority: f.Priority, kev: f.KEV, published: f.Published,
 		}
 		if !f.Dismissed() {
 			h.day.count(f)
@@ -262,6 +286,7 @@ type historyOp struct {
 	key    historyKey
 	row    *historyRow
 	event  string // événement à inscrire ("" : aucun)
+	cause  string // nouvelle : ce qui l'explique (Cause…)
 	to     string // corrigée : version installée maintenant
 	del    bool   // retirer la ligne (constat disparu)
 	upsert bool   // écrire la ligne (constat apparu ou changé)
@@ -274,17 +299,14 @@ type historyOp struct {
 // Les constats présents s'écrivent avant les suppressions : pour une cible renommée, la ligne
 // sous le nouveau nom (qui reprend la date d'apparition) existe avant que l'ancienne parte. Une
 // écriture interrompue entre deux lots ne fait donc pas passer le constat pour nouveau.
-func (h *historyRun) plan() []historyOp {
-	gone, opened := h.planGone()
+func (h *historyRun) plan(gone []historyOp, opened map[historyKey]string) []historyOp {
 	var ops []historyOp
 	for k, r := range h.cur {
 		op := historyOp{key: k, row: r}
 		r.opened = opened[k]
 		if r.opened == "" {
 			r.opened = h.ts
-			if !h.first {
-				op.event = EventNew
-			}
+			op.event, op.cause = h.appeared(r)
 		}
 		prev, had := h.old[k]
 		op.upsert = !had || !prev.sameRow(r)
@@ -321,7 +343,7 @@ func (h *historyRun) planGone() (ops []historyOp, opened map[historyKey]string) 
 // apply écrit un constat : son événement et sa ligne, ensemble.
 func (h *historyRun) apply(ctx context.Context, tx *sql.Tx, op historyOp) error {
 	if op.event != "" {
-		if err := h.event(ctx, tx, op.event, op.row, op.to); err != nil {
+		if err := h.event(ctx, tx, op); err != nil {
 			return err
 		}
 	}
@@ -341,10 +363,11 @@ func (h *historyRun) apply(ctx context.Context, tx *sql.Tx, op historyOp) error 
 	return nil
 }
 
-func (h *historyRun) event(ctx context.Context, tx *sql.Tx, kind string, r *historyRow, to string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		h.ts, kind, r.target, r.name, r.project, r.vuln, r.eco, r.pkg, r.version, to, r.severity, r.priority, r.relevance, r.kev, r.opened)
+func (h *historyRun) event(ctx context.Context, tx *sql.Tx, op historyOp) error {
+	r := op.row
+	_, err := tx.ExecContext(ctx, `INSERT INTO history_events(at, kind, target_id, target_name, project, vuln_id, ecosystem, package, version, to_version, severity, priority, relevance, kev, opened_at, cause)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.ts, op.event, r.target, r.name, r.project, r.vuln, r.eco, r.pkg, r.version, op.to, r.severity, r.priority, r.relevance, r.kev, r.opened, op.cause)
 	return err
 }
 
@@ -401,6 +424,12 @@ type HistoryEvent struct {
 	// Décision sur un geste entier (voir action_decisions.go) : son identifiant et son titre ;
 	// l'événement n'a alors ni cible ni faille.
 	ActionID, ActionTitle string
+	// Cause : ce qui explique une nouvelle (CauseAdvisory, CausePackage) ou une cible ajoutée
+	// (CauseBack) ; "" : inconnu.
+	Cause string
+	// Count, CountRelevant : les failles que compte l'événement (EventAdded, EventWidened), dont
+	// pertinentes ; il ne nomme alors ni faille ni paquet.
+	Count, CountRelevant int
 }
 
 // Label renvoie le libellé du genre d'événement.
@@ -473,7 +502,7 @@ func (s *Store) History(ctx context.Context, sc Scope, f HistoryFilter) ([]Histo
 		var e HistoryEvent
 		var at, opened string
 		if err := r.Scan(&at, &e.Kind, &e.TargetID, &e.TargetName, &e.Project, &e.VulnID, &e.Package, &e.Version, &e.ToVersion,
-			&e.Severity, &e.Priority, &e.Relevance, &e.KEV, &opened, &e.Status, &e.Note, &e.ActionID, &e.ActionTitle); err != nil {
+			&e.Severity, &e.Priority, &e.Relevance, &e.KEV, &opened, &e.Status, &e.Note, &e.ActionID, &e.ActionTitle, &e.Cause, &e.Count, &e.CountRelevant); err != nil {
 			return err
 		}
 		e.At, e.OpenedAt = ParseTime(at), ParseTime(opened)
@@ -495,7 +524,9 @@ const KindResolved = "resolved"
 func historyKinds(kind string) []string {
 	switch kind {
 	case "":
-		return []string{EventNew, EventFixed, EventRemoved, EventGone, EventWithdrawn}
+		return []string{EventNew, EventAdded, EventWidened, EventFixed, EventRemoved, EventGone, EventWithdrawn}
+	case EventNew:
+		return []string{EventNew, EventAdded, EventWidened}
 	case KindResolved:
 		return []string{EventFixed, EventRemoved, EventGone, EventWithdrawn}
 	case EventTriage:
@@ -506,7 +537,7 @@ func historyKinds(kind string) []string {
 
 // eventsQuery : les failles apparues et disparues de la période.
 func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, []any) {
-	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note, '' AS action_id, '' AS action_title
+	cond := `SELECT at, kind, target_id, target_name, project, vuln_id, package, version, to_version, severity, priority, relevance, kev, opened_at, '' AS status, '' AS note, '' AS action_id, '' AS action_title, cause, count, count_relevant
 		FROM history_events WHERE kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `) AND at >= ? AND at < ?`
 	args := make([]any, 0, len(kinds)+4)
 	for _, k := range kinds {
@@ -534,7 +565,7 @@ func eventsQuery(f HistoryFilter, kinds []string, since, until string) (string, 
 
 // triageQuery : les décisions de suivi de la période.
 func triageQuery(f HistoryFilter, since, until string) (string, []any) {
-	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', ''
+	cond := `SELECT l.at, 'triage', l.target_id, COALESCE(NULLIF(t.coolify_name, ''), t.name, l.target_id), COALESCE(t.project, ''), l.vuln_id, '', '', '', '', 0, '', 0, '', l.status, l.note, '', '', '', 0, 0
 		FROM triage_log l LEFT JOIN targets t ON t.id = l.target_id WHERE l.at >= ? AND l.at < ?`
 	args := []any{since, until}
 	if f.VulnID != "" {
@@ -553,7 +584,7 @@ func triageQuery(f HistoryFilter, since, until string) (string, []any) {
 		return cond, args
 	}
 	// Les décisions sur un geste entier, qui n'appartiennent à aucune cible.
-	cond += ` UNION ALL SELECT at, 'triage', '', '', '', '', '', '', '', '', 0, '', 0, '', status, note, action_id, title
+	cond += ` UNION ALL SELECT at, 'triage', '', '', '', '', '', '', '', '', 0, '', 0, '', status, note, action_id, title, '', 0, 0
 		FROM action_decision_log WHERE at >= ? AND at < ?`
 	return cond, append(args, since, until)
 }
@@ -565,6 +596,8 @@ type HistoryDay struct {
 	NewSeverity string // la gravité la plus haute parmi elles
 	Resolved    int    // failles pertinentes disparues
 	Triaged     int    // décisions de suivi
+	Added       int    // cibles ajoutées ou de retour : leurs failles ne comptent pas dans New
+	Known       int    // failles pertinentes venues avec elles, ou qu'une nouvelle version d'Argonis reconnaît
 	Open        int    // failles pertinentes ouvertes en fin de journée (-1 : inconnu)
 	Urgent      int
 }
@@ -572,6 +605,7 @@ type HistoryDay struct {
 // HistoryTotals compte les événements d'une période.
 type HistoryTotals struct {
 	New, Resolved, Fixed, Gone, Triaged int
+	Added, Known                        int // comme HistoryDay
 	Urgent                              int // failles urgentes ou exploitées disparues
 }
 
@@ -613,9 +647,9 @@ func (s *Store) HistoryStats(ctx context.Context, sc Scope, days int, loc *time.
 	if w.month.Before(w.start) {
 		fromS = w.month.UTC().Format(time.RFC3339)
 	}
-	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity FROM history_events WHERE relevance = ? AND at >= ?`+q.cond(), func(r *sql.Rows) error {
+	if err := s.each(ctx, `SELECT at, kind, opened_at, priority, kev, severity, count_relevant FROM history_events WHERE relevance = ? AND at >= ?`+q.cond(), func(r *sql.Rows) error {
 		var e statsEvent
-		if err := r.Scan(&e.at, &e.kind, &e.opened, &e.prio, &e.kev, &e.sev); err != nil {
+		if err := r.Scan(&e.at, &e.kind, &e.opened, &e.prio, &e.kev, &e.sev, &e.count); err != nil {
 			return err
 		}
 		w.event(e)
@@ -642,12 +676,24 @@ func (s *Store) HistoryStats(ctx context.Context, sc Scope, days int, loc *time.
 	if err != nil {
 		return st, err
 	}
+	st.dropBefore(loc)
 	if len(w.ages) > 0 {
 		slices.Sort(w.ages)
 		st.MedianFixAge = w.ages[len(w.ages)/2]
 	}
 	err = s.historyTotals(ctx, &st, w.week, q)
 	return st, err
+}
+
+// dropBefore retire les jours d'avant le début du suivi : rien n'y est connu.
+func (st *HistoryStats) dropBefore(loc *time.Location) {
+	if st.Since.IsZero() {
+		st.Days = nil
+		return
+	}
+	since := st.Since.In(loc)
+	day := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, loc)
+	st.Days = slices.DeleteFunc(st.Days, func(d HistoryDay) bool { return d.Day.Before(day) })
 }
 
 // statsScope restreint les compteurs aux cibles d'un périmètre.
@@ -788,7 +834,7 @@ func (w *statsWindow) day(t time.Time) (*HistoryDay, bool) {
 // statsEvent est une ligne de history_events, réduite à ce que les compteurs lisent.
 type statsEvent struct {
 	at, kind, opened, sev string
-	prio                  int
+	prio, count           int
 	kev                   bool
 }
 
@@ -803,6 +849,12 @@ func (w *statsWindow) event(e statsEvent) {
 			if d.NewSeverity == "" || osv.SeverityRank(e.sev) < osv.SeverityRank(d.NewSeverity) {
 				d.NewSeverity = e.sev
 			}
+		}
+	case e.kind == EventAdded || e.kind == EventWidened:
+		added := btoi(e.kind == EventAdded)
+		w.add(t, func(x *HistoryTotals) { x.Added, x.Known = x.Added+added, x.Known+e.count })
+		if inRange {
+			d.Added, d.Known = d.Added+added, d.Known+e.count
 		}
 	case Resolves(e.kind):
 		w.add(t, func(x *HistoryTotals) { x.resolved(e) })

@@ -1036,6 +1036,7 @@ var funcs = template.FuncMap{
 	"labelCriticality": store.LabelCriticality,
 	"criticalities":    func() []string { return []string{store.CriticalityHigh, store.CriticalityNormal, store.CriticalityLow} },
 	"statusLabel":      store.StatusLabel,
+	"causeLabel":       store.CauseLabel,
 	"statuses":         func() []string { return store.Statuses },
 	"relevanceLabel":   relevance.Label,
 	"basisLabel": func(b string) string {

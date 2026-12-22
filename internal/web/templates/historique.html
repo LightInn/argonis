@@ -6,7 +6,7 @@
   {{if .Stats.Since.IsZero}}<h1>Le suivi commence bientôt</h1>
   <p class="hero-sub">Argonis retiendra les failles présentes à la prochaine analyse complète, puis notera celles qui partent et celles qui arrivent.</p>
   {{else}}<h1>{{if gt $net 0}}<em class="ok">{{$net}}</em> {{plural $net "faille de moins" "failles de moins"}}{{else if lt $net 0}}<em>{{sub 0 $net}}</em> {{plural (sub 0 $net) "faille de plus" "failles de plus"}}{{else}}Autant de failles qu'avant{{end}} <span class="quiet">en 7 jours</span></h1>
-  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}{{if $w.Urgent}} dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}, {{count $w.New "nouvelle" "nouvelles"}}{{if $w.Triaged}}, {{count $w.Triaged "décision" "décisions"}}{{end}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
+  <p class="hero-sub">{{count $w.Resolved "traitée" "traitées"}}{{if $w.Urgent}} dont {{$w.Urgent}} {{plural $w.Urgent "urgente ou exploitée" "urgentes ou exploitées"}}{{end}}, {{count $w.New "nouvelle" "nouvelles"}}{{if $w.Known}} ({{$w.Known}} de plus venues avec {{if $w.Added}}{{count $w.Added "cible ajoutée" "cibles ajoutées"}}{{else}}la mise à jour d'Argonis{{end}}){{end}}{{if $w.Triaged}}, {{count $w.Triaged "décision" "décisions"}}{{end}}{{if gt .Stats.MedianFixAge 0}} (délai médian sur 30 jours : {{days .Stats.MedianFixAge}}){{end}} ; {{if .Urgent}}<a href="/correctifs">{{count .Urgent "geste urgent" "gestes urgents"}}</a> à faire{{else}}aucun geste urgent{{end}}.</p>{{end}}
 </header>
 
 
@@ -54,7 +54,8 @@
 {{define "histrow"}}<tr>
     <td class="mono muted when">{{(.At.Local).Format "15:04"}}</td>
     <td class="ev-cell"><span class="ev ev-{{.Kind}}">{{if eq .Kind "triage"}}{{statusLabel .Status}}{{else}}{{.Label}}{{end}}</span></td>
-    <td>{{if .ActionTitle}}<a href="/correctifs#{{anchor .ActionID}}">Geste : {{.ActionTitle}}</a>{{else}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
+    <td>{{if .ActionTitle}}<a href="/correctifs#{{anchor .ActionID}}">Geste : {{.ActionTitle}}</a>{{else if .Count}}{{count .Count "faille" "failles"}}{{if ne .Count .CountRelevant}} dont {{.CountRelevant}} {{plural .CountRelevant "pertinente" "pertinentes"}}{{end}}{{if eq .Kind "widened"}} <span class="muted small">déjà publiées, reconnues depuis Argonis {{.ToVersion}}</span>{{end}}{{else}}<a href="/vulns/{{pathEsc .VulnID}}">{{.VulnID}}</a>{{end}}{{if .Severity}} <span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span>{{end}}{{if .KEV}} <span class="tag tag-kev">exploitée</span>{{end}}
+      {{if .Cause}}<div class="muted small">{{causeLabel .Cause}}</div>{{end}}
       {{if .Package}}<div class="mono small muted"><code>{{.Package}}</code> {{.Version}}{{if .ToVersion}} → <span class="fix">{{.ToVersion}}</span>{{end}}{{if .Resolves}}{{if .Open}} · ouverte {{days .Open}}{{end}}{{end}}</div>{{end}}
       {{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}</td>
     <td class="ev-where">{{if .TargetID}}<a href="/targets/{{pathEsc .TargetID}}">{{.TargetName}}</a>{{end}}{{if .Project}}<div class="muted small">{{.Project}}</div>{{end}}</td>

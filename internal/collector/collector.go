@@ -606,6 +606,7 @@ const DefaultWorkers = 16
 // à une : une analyse interrompue reprend où elle s'était arrêtée. Une fiche qui échoue
 // n'arrête pas les autres ; elle est signalée par une PartialError.
 func (c *Collector) Match(ctx context.Context) error {
+	started := time.Now().UTC().Format(time.RFC3339)
 	keys, err := c.Store.UniquePackages(ctx)
 	if err != nil {
 		return err
@@ -659,6 +660,10 @@ func (c *Collector) Match(ctx context.Context) error {
 		if serr := c.Store.SetMeta(ctx, store.MetaMatchVersion, c.Version); serr != nil {
 			return serr
 		}
+	}
+	if err == nil {
+		// Un inventaire changé depuis n'est pas rapproché : l'historique attend la prochaine fois.
+		return c.Store.SetMeta(ctx, store.MetaMatchedAt, started)
 	}
 	return err
 }

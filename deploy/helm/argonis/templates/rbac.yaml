@@ -27,6 +27,14 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [list]
+  # La Gateway API et les IngressRoute de Traefik : même usage que les Ingress. Sans effet si le
+  # cluster ne les a pas.
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes, grpcroutes, tlsroutes, tcproutes, referencegrants]
+    verbs: [list]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes]
+    verbs: [list]
   # Flux, Argo CD et Helm posent leurs labels sur la charge de travail, pas sur le pod.
   - apiGroups: [apps]
     resources: [deployments, statefulsets, daemonsets]

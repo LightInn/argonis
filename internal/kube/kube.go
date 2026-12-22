@@ -235,9 +235,19 @@ func (c *Client) getJSONOnce(ctx context.Context, path string, q url.Values, acc
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("kubernetes %s : HTTP %d", path, resp.StatusCode)
+		return &statusError{path, resp.StatusCode}
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// statusError : l'API a répondu autre chose que 200.
+type statusError struct {
+	path string
+	code int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("kubernetes %s : HTTP %d", e.path, e.code)
 }
 
 // ---- Objets utilisés ----
@@ -310,25 +320,36 @@ func (p *pod) statuses() map[string]containerStatus {
 }
 
 type serviceList struct {
-	Items []struct {
-		Metadata meta `json:"metadata"`
-		Spec     struct {
-			Type     string            `json:"type"`
-			Selector map[string]string `json:"selector"`
-			Ports    []struct {
-				Port       int    `json:"port"`
-				NodePort   int    `json:"nodePort"`
-				TargetPort any    `json:"targetPort"`
-				Protocol   string `json:"protocol"`
-			} `json:"ports"`
-			ExternalIPs []string `json:"externalIPs"`
-		} `json:"spec"`
-		Status struct {
-			LoadBalancer struct {
-				Ingress []lbIngress `json:"ingress"`
-			} `json:"loadBalancer"`
-		} `json:"status"`
-	} `json:"items"`
+	Items []service `json:"items"`
+}
+
+type service struct {
+	Metadata meta `json:"metadata"`
+	Spec     struct {
+		Type     string            `json:"type"`
+		Selector map[string]string `json:"selector"`
+		Ports    []struct {
+			Port       int    `json:"port"`
+			NodePort   int    `json:"nodePort"`
+			TargetPort any    `json:"targetPort"`
+			Protocol   string `json:"protocol"`
+		} `json:"ports"`
+		ExternalIPs []string `json:"externalIPs"`
+	} `json:"spec"`
+	Status struct {
+		LoadBalancer struct {
+			Ingress []lbIngress `json:"ingress"`
+		} `json:"loadBalancer"`
+	} `json:"status"`
+}
+
+// ports : les publications d'un Service LoadBalancer ou NodePort.
+func (s *service) ports() []string {
+	out := make([]string, 0, len(s.Spec.Ports))
+	for _, p := range s.Spec.Ports {
+		out = append(out, "0.0.0.0:"+strconv.Itoa(cmp.Or(p.NodePort, p.Port))+"->"+fmt.Sprint(p.TargetPort)+"/"+cmp.Or(strings.ToLower(p.Protocol), "tcp"))
+	}
+	return out
 }
 
 var (
@@ -933,15 +954,17 @@ type exposedService struct {
 }
 
 // services rend les services joignables de l'extérieur : LoadBalancer et NodePort, et ceux
-// qu'un Ingress publie (le contrôleur d'Ingress, Traefik sous k3s, les relaie).
+// qu'une Ingress ou une route publie (le contrôleur, Traefik sous k3s, les relaie ; gateway.go).
 func (c *Client) services(ctx context.Context, nodes nodeAddrs) []exposedService {
 	var l serviceList
 	if err := c.getJSON(ctx, "/api/v1/services", url.Values{"limit": {"1000"}}, &l); err != nil {
 		return nil
 	}
 	var out []exposedService
-	selectors := map[string]map[string]string{} // « espace/nom » → sélecteur, pour les Ingress
-	for _, s := range l.Items {
+	var fronts []frontService
+	selectors := map[string]map[string]string{} // « espace/nom » → sélecteur, pour les Ingress et les routes
+	for i := range l.Items {
+		s := &l.Items[i]
 		if len(s.Spec.Selector) == 0 {
 			continue
 		}
@@ -949,21 +972,19 @@ func (c *Client) services(ctx context.Context, nodes nodeAddrs) []exposedService
 		if s.Spec.Type != "LoadBalancer" && s.Spec.Type != "NodePort" {
 			continue
 		}
-		var ports []string
-		for _, p := range s.Spec.Ports {
-			pub := p.Port
-			if p.NodePort != 0 {
-				pub = p.NodePort
-			}
-			proto := strings.ToLower(p.Protocol)
-			if proto == "" {
-				proto = "tcp"
-			}
-			ports = append(ports, "0.0.0.0:"+strconv.Itoa(pub)+"->"+fmt.Sprint(p.TargetPort)+"/"+proto)
+		front := frontService{at: len(out), meta: s.Metadata, selector: s.Spec.Selector, addrs: slices.Clone(s.Spec.ExternalIPs)}
+		for _, in := range s.Status.LoadBalancer.Ingress {
+			front.addrs = append(front.addrs, cmp.Or(in.IP, in.Hostname))
 		}
-		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, ports, serviceAddrs(nodes, s.Spec.ExternalIPs, s.Status.LoadBalancer.Ingress)})
+		fronts = append(fronts, front)
+		out = append(out, exposedService{s.Metadata.Namespace, s.Spec.Selector, s.ports(), serviceAddrs(nodes, s.Spec.ExternalIPs, s.Status.LoadBalancer.Ingress)})
 	}
-	return append(out, c.ingresses(ctx, selectors)...)
+	if c.KubeletIdentity { // un kubelet ne lit ni Ingress ni route
+		return out
+	}
+	routed, open := c.gateways(ctx, selectors)
+	openFronts(out, fronts, open)
+	return slices.Concat(out, c.ingresses(ctx, selectors), routed, c.ingressRoutes(ctx, selectors))
 }
 
 type ingressBackend struct {

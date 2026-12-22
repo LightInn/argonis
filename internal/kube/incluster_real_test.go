@@ -32,6 +32,17 @@ func TestInClusterRBACReal(t *testing.T) {
 			t.Errorf("%s : %v", p, err)
 		}
 	}
+	// (la Gateway API et Traefik, quand le cluster les a : leur liste est permise aussi)
+	for _, g := range []string{gatewayGroup, traefikGroup} {
+		if a, ok := c.apiGroup(ctx, g); ok {
+			for _, r := range []string{"gateways", "httproutes", "grpcroutes", "tlsroutes", "tcproutes", "referencegrants", "ingressroutes"} {
+				_, _ = list[struct{}](ctx, a, r)
+			}
+			if len(a.denied) > 0 {
+				t.Errorf("%s : %v refusées", g, a.denied)
+			}
+		}
+	}
 	// …et rien de plus.
 	for _, p := range []string{"/api/v1/nodes", "/api/v1/namespaces/boutique/secrets", "/api/v1/namespaces/boutique/pods/x", "/api/v1/configmaps"} {
 		var out struct{}

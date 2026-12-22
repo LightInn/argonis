@@ -133,6 +133,11 @@ func TestKubeNodePortPrivateNodes(t *testing.T) {
 	if _, f := kubeExposeState(t, st, "k3s1/pod:mongo"); !f.Exposed {
 		t.Errorf("Ingress : exposé %v", f.Exposed)
 	}
+	// De même pour une route de la Gateway API (issue 48).
+	st = kubeExposeSeed(t, []string{"10.10.0.11"}, append(ports, "0.0.0.0:443->mongo.example.org (HTTPRoute mongo-ui, Gateway web)"), "")
+	if _, f := kubeExposeState(t, st, "k3s1/pod:mongo"); !f.Exposed {
+		t.Errorf("HTTPRoute : exposé %v", f.Exposed)
+	}
 }
 
 // Chart seul (aucune cible hôte pour le nœud) : rien ne dit que la VM n'a pas d'adresse

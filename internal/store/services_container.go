@@ -67,7 +67,7 @@ func openPublished(ports []string) []string {
 	for _, p := range ports {
 		hostSide, _, _ := strings.Cut(p, "->")
 		i := strings.LastIndex(hostSide, ":")
-		if i < 0 || strings.Contains(p, "(Ingress") { // une Ingress ne sert que du HTTP
+		if i < 0 || httpPublished(p) {
 			continue
 		}
 		// Même règle que pour une base de l'hôte : toutes les interfaces ou une adresse publique.

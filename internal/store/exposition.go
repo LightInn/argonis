@@ -139,10 +139,17 @@ func exposureOf(t *targetRow, machine string, private, cloud, known bool) string
 }
 
 // podAddressed : un conteneur qui dit par quelles adresses ses ports publiés se joignent (pod
-// publié par Kubernetes), sans Ingress ni domaine Coolify qui le publient aussi.
+// publié par Kubernetes), sans Ingress, route ni domaine Coolify qui le publient aussi.
 func podAddressed(t *TargetSummary) bool {
 	return t.Kind == KindContainer && len(t.Addresses) > 0 && t.CoolifyFQDN == "" &&
-		!slices.ContainsFunc(t.PublicPorts, func(p string) bool { return strings.Contains(p, "(Ingress") })
+		!slices.ContainsFunc(t.PublicPorts, httpPublished)
+}
+
+// httpPublished : la publication ne sert que du HTTP à travers un contrôleur (Ingress, HTTPRoute ou
+// GRPCRoute d'une Gateway, IngressRoute de Traefik ; voir kube/gateway.go). Une TCPRoute ou une TLSRoute
+// ouvre le port du service lui-même, comme un NodePort.
+func httpPublished(port string) bool {
+	return slices.ContainsFunc([]string{"(Ingress ", "(IngressRoute ", "(HTTPRoute ", "(GRPCRoute "}, func(kind string) bool { return strings.Contains(port, kind) })
 }
 
 // applyExposure : ce que l'exposition décidée change à la cible et à ses services. La

@@ -115,7 +115,7 @@ func TestContainerExposeKube(t *testing.T) {
 	kube := &report.Deploy{Runtime: report.RuntimeKube, Manager: report.ManagerHelm, Namespace: "data", Workload: "StatefulSet/pg"}
 	must(t, st.SyncTargets(ctx, "k3s", []Target{
 		{ID: "k3s/pod:pg-0", Kind: KindContainer, Name: "pg-0", Image: "bitnami/postgresql:16", State: "running", PublicPorts: []string{"0.0.0.0:30432->5432/tcp"}, Deploy: kube},
-		{ID: "k3s/pod:redis-0", Kind: KindContainer, Name: "redis-0", Image: "redis:7", State: "running", PublicPorts: []string{"0.0.0.0:443->web (Ingress redis-ui)"}, Deploy: kube},
+		{ID: "k3s/pod:redis-0", Kind: KindContainer, Name: "redis-0", Image: "redis:7", State: "running", PublicPorts: []string{"0.0.0.0:443->web (Ingress redis-ui)", "0.0.0.0:443->web (HTTPRoute redis-ui, Gateway web)", "0.0.0.0:80->web (IngressRoute redis-ui)"}, Deploy: kube},
 	}, ""))
 	plan, err := st.Actions(ctx, "", "")
 	must(t, err)

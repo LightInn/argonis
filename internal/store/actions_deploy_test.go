@@ -26,7 +26,7 @@ func TestComposeVersionCommand(t *testing.T) {
 		if got := composeCmd(d); got != c.cmd {
 			t.Errorf("%q : commande %q, attendu %q", c.version, got, c.cmd)
 		}
-		steps := strings.Join(redeployOn(d, nil), " ")
+		steps := strings.Join(redeployOn(d, nil, false), " ")
 		if !strings.Contains(steps, c.redeploy) || (c.hint == "") != !strings.Contains(steps, "Compose v1") || !strings.Contains(steps, c.hint) {
 			t.Errorf("%q : étapes %q", c.version, steps)
 		}

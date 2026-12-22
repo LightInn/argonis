@@ -39,6 +39,9 @@ func placeOf(d *report.Deploy) (key string, p ActionPlace, ok bool) {
 	if p.Manager == report.ManagerKubectl || p.Name == "" {
 		p.Manager, p.Name = report.ManagerKubectl, d.Workload
 	}
+	if p.Manager == report.ManagerKubectl && d.Owner != "" {
+		p.Manager, p.Name = report.ManagerOperator, d.Owner
+	}
 	p.Label = placeLabel(p)
 	return strings.Join([]string{p.Cluster, p.Namespace, p.Manager, p.Name}, "\x00"), p, true
 }
@@ -58,6 +61,12 @@ func placeLabel(p ActionPlace) string {
 		return "l'application Argo CD " + p.Name
 	case report.ManagerFluxKust:
 		return "la Kustomization Flux " + p.Name
+	case report.ManagerOperator:
+		kind, name := ownerNames(p.Name)
+		if p.Namespace != "" {
+			name = p.Namespace + "/" + name
+		}
+		return "la ressource " + kind + " " + name
 	}
 	if p.Namespace != "" {
 		return "le manifeste de " + p.Name + " (" + p.Namespace + ")"

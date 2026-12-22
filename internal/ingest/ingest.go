@@ -542,6 +542,10 @@ func clipDeploy(d *report.Deploy) *report.Deploy {
 	if ns, name, ok := strings.Cut(d.HelmChart, "/"); !ok || !kubeNodeName.MatchString(ns) || !kubeNodeName.MatchString(name) {
 		c.HelmChart = ""
 	}
+	// Repris de même (kubectl -n espace edit genre.groupe nom).
+	if kind, name, ok := strings.Cut(d.Owner, "/"); !ok || !kubeKind.MatchString(kind) || !kubeNodeName.MatchString(name) {
+		c.Owner = ""
+	}
 	return guestNames(&c)
 }
 

@@ -25,7 +25,7 @@ func TestWorkloadNames(t *testing.T) {
 		if c.kind == "" {
 			m.Name = c.name
 		} else {
-			m.Owners = append(m.Owners, owner{c.kind, c.name})
+			m.Owners = append(m.Owners, owner{Kind: c.kind, Name: c.name})
 		}
 		if got := workload(m); got != c.want {
 			t.Errorf("%s %s : %q, attendu %q", c.kind, c.name, got, c.want)

@@ -36,6 +36,24 @@ rules:
   - apiGroups: [batch]
     resources: [jobs]
     verbs: [list]
+  # Les ressources des opérateurs courants (leurs métadonnées seulement) : un StatefulSet posé par
+  # ECK se change dans la ressource Elasticsearch, et c'est elle que Flux ou Argo CD étiquette. Un
+  # opérateur absent de cette liste est reconnu aussi, sans dire qui déploie sa ressource.
+  - apiGroups: [elasticsearch.k8s.elastic.co, kibana.k8s.elastic.co, apm.k8s.elastic.co, beat.k8s.elastic.co, agent.k8s.elastic.co, logstash.k8s.elastic.co]
+    resources: [elasticsearches, kibanas, apmservers, beats, agents, logstashes]
+    verbs: [list]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, poolers]
+    verbs: [list]
+  - apiGroups: [core.strimzi.io, kafka.strimzi.io]
+    resources: [strimzipodsets, kafkas, kafkaconnects]
+    verbs: [list]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheuses, alertmanagers, thanosrulers]
+    verbs: [list]
+  - apiGroups: [rabbitmq.com, opensearch.opster.io, mongodbcommunity.mongodb.com, acid.zalan.do]
+    resources: [rabbitmqclusters, opensearchclusters, mongodbcommunity, postgresqls]
+    verbs: [list]
 {{- if .Values.rbac.readPullSecrets }}
   # Tous les secrets du cluster (pas de restriction possible aux secrets de registre) :
   # voir rbac.readPullSecrets dans values.yaml.

@@ -82,6 +82,7 @@ const (
 	ManagerFluxKust  = "flux-kustomize" // Kustomization de Flux
 	ManagerArgoCD    = "argocd"         // Application Argo CD
 	ManagerKubectl   = "kubectl"        // manifeste appliqué à la main
+	ManagerOperator  = "operator"       // ressource personnalisée dont un opérateur tire la charge de travail (Deploy.Owner)
 	ManagerIncus     = "incus"          // instance Incus (machine)
 	ManagerProxmox   = "proxmox"        // conteneur LXC de Proxmox VE (machine)
 	RuntimeDocker    = "docker"
@@ -111,6 +112,10 @@ type Deploy struct {
 	// HelmChart : « espace/nom » de l'objet HelmChart de k3s qui pose la release (contrôleur Helm
 	// de k3s, ou fichier de son dossier manifests) : c'est lui qui se change, pas la release.
 	HelmChart string `json:"helm_chart,omitempty"`
+	// Owner : la ressource personnalisée dont un opérateur tire la charge de travail,
+	// « Genre.groupe/nom » (Elasticsearch.elasticsearch.k8s.elastic.co/logs) : c'est elle qui se
+	// change, l'opérateur annulerait une modification de la charge de travail.
+	Owner string `json:"owner,omitempty"`
 
 	// docker compose
 	ComposeProject string `json:"compose_project,omitempty"`

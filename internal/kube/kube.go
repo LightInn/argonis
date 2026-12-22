@@ -252,8 +252,10 @@ type meta struct {
 }
 
 type owner struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Controller bool   `json:"controller"`
 }
 
 type podList struct {
@@ -407,12 +409,14 @@ func (c *Client) Containers(ctx context.Context) ([]docker.Container, error) {
 		return nil, err
 	}
 	nodes := c.readNodeAddrs(ctx) // facultatif : sans droit, les adresses des publications restent inconnues
+	owners := &ownerReader{c: c, kinds: map[string]map[string]meta{}}
 	sc := podScan{
 		c:       c,
+		owners:  owners,
 		cluster: c.ClusterName(),
 		svcs:    c.services(ctx, nodes), // facultatif : sans droit, aucune exposition n'est signalée
 		nodes:   nodes,
-		wlabels: c.workloadLabels(ctx), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
+		wlabels: c.workloadLabels(ctx, owners), // facultatif aussi : Flux et Helm étiquettent la charge de travail, pas le pod
 		pulls:   map[string]pull{},
 		seen:    map[string]int{},
 	}
@@ -478,6 +482,7 @@ type podScan struct {
 	svcs    []exposedService
 	nodes   nodeAddrs // adresses des nœuds (exposure.go)
 	wlabels map[string]map[string]string
+	owners  *ownerReader
 	pulls   map[string]pull
 	seen    map[string]int // nom → position dans out
 	out     []docker.Container
@@ -527,7 +532,7 @@ func (sc *podScan) pod(ctx context.Context, p *pod) {
 		sc.out = append(sc.out, docker.Container{
 			Name: nm, Image: ct.Image, ImageID: digest, Digest: registryDigest(st.id), State: state, Own: own,
 			PublicPorts: ports, Addresses: addrs,
-			Labels: sc.labels(p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
+			Labels: sc.labels(ctx, p, kind+"/"+wl, ct.Name), Pod: true, RuntimeIDs: ids,
 			Command: ct.Command, Args: ct.Args,
 		})
 	}
@@ -553,7 +558,7 @@ func (sc *podScan) unpulled(p *pod, wl, image, reason string) {
 
 // labels : ceux du projet, complétés par ceux de la charge de travail (« Genre/nom »), et les
 // labels synthétiques du connecteur.
-func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
+func (sc *podScan) labels(ctx context.Context, p *pod, wl, container string) map[string]string {
 	ns := p.Metadata.Namespace
 	kind, wlName, _ := strings.Cut(wl, "/")
 	labels := projectLabels(ns, p.Metadata.Labels, p.Metadata.Annotations)
@@ -562,6 +567,7 @@ func (sc *podScan) labels(p *pod, wl, container string) map[string]string {
 			labels[k] = v
 		}
 	}
+	inherit(labels, sc.owners.labels(ctx, p.Metadata)) // pod posé directement par un opérateur (CloudNativePG)
 	labels[WorkloadLabel] = wl
 	labels[ContainerLabel] = container
 	if len(p.Spec.ImagePullSecrets) > 0 {
@@ -790,13 +796,15 @@ type workloadList struct {
 // de travail : sans eux, une cible sous Flux passerait pour un manifeste appliqué à la main.
 // Facultatif : sans droit de lecture (403) ou en cas d'erreur, la table est vide et le
 // comportement reste celui du pod seul.
-func (c *Client) workloadLabels(ctx context.Context) map[string]map[string]string {
+func (c *Client) workloadLabels(ctx context.Context, owners *ownerReader) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	for _, k := range []struct{ path, kind string }{
 		{"/apis/apps/v1/deployments", kindDeployment}, {"/apis/apps/v1/statefulsets", kindStatefulSet}, {"/apis/apps/v1/daemonsets", kindDaemonSet},
 	} {
 		for _, m := range c.workloads(ctx, k.path) {
-			if ls := deployLabels(m); len(ls) > 0 {
+			ls := deployLabels(m)
+			inherit(ls, owners.labels(ctx, m))
+			if len(ls) > 0 {
 				out[m.Namespace+"/"+k.kind+"/"+m.Name] = ls
 			}
 		}

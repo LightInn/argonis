@@ -229,12 +229,13 @@ func deploySteps(a *Action, d *report.Deploy, chart bool, nodes []string) (steps
 		ref = a.Package
 	}
 	tag := cmpStr(a.To, a.From)
-	manager := d.Manager
-	if manager == "" && d.Runtime == report.RuntimeKube {
-		manager = report.ManagerKubectl // pod d'un secondaire ancien : pas de gestionnaire noté
-	}
+	manager := managerOf(d)
 	if w := kubeWhere(d, nodes, manager); w != "" {
 		steps = append(steps, w)
+	}
+	if d.Owner != "" {
+		more, c := ownerSteps(a, d, manager)
+		return append(steps, more...), c
 	}
 	switch manager {
 	case report.ManagerCoolify:
@@ -258,8 +259,8 @@ func deploySteps(a *Action, d *report.Deploy, chart bool, nodes []string) (steps
 		step, c := helmSteps(a, d, chart, tag)
 		steps, cmd = append(steps, step), c
 	case report.ManagerKubectl:
-		cmd = kubectlStep(a, d, ref, chart)
-		steps = append(steps, "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.")
+		step, c := kubectlStep(a, d, ref, chart)
+		steps, cmd = append(steps, step), c
 	default:
 		steps = append(steps, "Retélécharger l'image et recréer le conteneur.")
 		if !chart && ref != "" {
@@ -269,15 +270,83 @@ func deploySteps(a *Action, d *report.Deploy, chart bool, nodes []string) (steps
 	return steps, cmd
 }
 
-// kubectlStep : la commande d'un manifeste appliqué à la main. Un tag vide reste vide (protégé,
+// noteDeclared : un dépôt déclare l'image, c'est lui qui fait foi.
+const noteDeclared = "Un dépôt déclare cette image : changer le fichier, puis laisser votre outil GitOps l'appliquer (ou appliquer ce fichier). Changer l'image directement dans le cluster ferait diverger la production du dépôt, et la prochaine synchronisation remettrait l'ancienne."
+
+// ownerNames : « Elasticsearch.elasticsearch.k8s.elastic.co/logs » → le genre seul et le nom.
+func ownerNames(owner string) (kind, name string) {
+	full, name, _ := strings.Cut(owner, "/")
+	kind, _, _ = strings.Cut(full, ".")
+	return kind, name
+}
+
+const fieldVersion = "spec.version"
+
+// ownerFields : le champ qui porte la version, pour les opérateurs connus (par groupe).
+var ownerFields = map[string]string{
+	"elasticsearch.k8s.elastic.co": fieldVersion, "kibana.k8s.elastic.co": fieldVersion, "apm.k8s.elastic.co": fieldVersion,
+	"beat.k8s.elastic.co": fieldVersion, "agent.k8s.elastic.co": fieldVersion, "logstash.k8s.elastic.co": fieldVersion,
+	"enterprisesearch.k8s.elastic.co": fieldVersion, "maps.k8s.elastic.co": fieldVersion,
+	"postgresql.cnpg.io": "spec.imageName", "kafka.strimzi.io": "spec.kafka.version", "rabbitmq.com": "spec.image",
+	"monitoring.coreos.com": fieldVersion, "opensearch.opster.io": "spec.general.version", "mongodbcommunity.mongodb.com": fieldVersion,
+}
+
+// ownerSteps : la charge de travail vient d'une ressource qu'un opérateur suit (ECK, CloudNativePG…).
+// C'est cette ressource qui se change, là où elle est écrite : l'opérateur annulerait un changement
+// de la charge de travail.
+func ownerSteps(a *Action, d *report.Deploy, manager string) (steps []string, cmd string) {
+	kind, name := ownerNames(d.Owner)
+	full, _, _ := strings.Cut(d.Owner, "/")
+	_, group, _ := strings.Cut(full, ".")
+	field := "sa version ou son image"
+	if f := ownerFields[group]; f != "" {
+		field = f
+	}
+	if a.To != "" {
+		field += " (" + a.To + ")"
+	}
+	what := fmt.Sprintf("Posé par un opérateur : %s vient de la ressource %s %s. Changer %s dans cette ressource ; l'opérateur met à jour la charge de travail, et annulerait un changement fait directement sur elle", d.Workload, kind, name, field)
+	switch {
+	case manager == report.ManagerFluxHelm || manager == report.ManagerFluxKust || manager == report.ManagerArgoCD:
+		return []string{what + ". Elle est déployée par " + managerName(manager) + " (" + d.Release + ") : la changer dans le dépôt GitOps, pas dans le cluster."}, ""
+	case manager == report.ManagerHelm:
+		return []string{what + ". Elle est déployée par la release Helm " + d.Release + " : la changer dans ses values."}, ""
+	case len(a.Declared) > 0:
+		return []string{what + ".", noteDeclared}, ""
+	}
+	return []string{what + ". Si un dépôt la déclare, c'est là qu'elle se change."},
+		"kubectl -n " + shellRef(d.Namespace) + " edit " + shellRef(strings.ToLower(full)) + " " + shellRef(name)
+}
+
+// managerOf : l'outil qui déploie la cible ; un pod d'un secondaire ancien n'en note aucun.
+func managerOf(d *report.Deploy) string {
+	if d.Manager == "" && d.Runtime == report.RuntimeKube {
+		return report.ManagerKubectl
+	}
+	return d.Manager
+}
+
+// managerName : l'outil GitOps, tel qu'il se nomme.
+func managerName(manager string) string {
+	if manager == report.ManagerArgoCD {
+		return "Argo CD"
+	}
+	return "Flux"
+}
+
+// kubectlStep : un manifeste appliqué à la main ; sans commande si un dépôt le déclare. Un tag vide reste vide (protégé,
 // il deviendrait « ” »). Tag numéroté sans version suivante connue : redémarrer ne changerait
 // rien, la commande laisse le tag à écrire.
-func kubectlStep(a *Action, d *report.Deploy, ref string, chart bool) string {
+func kubectlStep(a *Action, d *report.Deploy, ref string, chart bool) (step, cmd string) {
+	if len(a.Declared) > 0 {
+		return noteDeclared, ""
+	}
 	to := shellRefOr(a.To)
 	if to == "" && !chart && a.From != "" && !a.Floating && !IsFloatingTag(a.From) {
 		to = "<nouveau tag>"
 	}
-	return kubectlImageCmd(d, shellRef(ref), to, shellRefOr(a.From))
+	return "Manifeste appliqué à la main : changer l'image de la charge de travail, ou la redémarrer si le tag est flottant.",
+		kubectlImageCmd(d, shellRef(ref), to, shellRefOr(a.From))
 }
 
 // helmSteps : une release Helm installée à la main, mise à jour en gardant ses valeurs.
@@ -437,8 +506,10 @@ func redeploySteps(a *Action, x *actAcc) []string {
 	if d == nil {
 		return append([]string{"Reconstruire, puis redéployer."}, declSteps(a)...)
 	}
-	out := redeployOn(d, placeNodes(a))
-	if each, ok := placesSteps(a, x, func(d *report.Deploy, nodes []string) ([]string, string) { return redeployOn(d, nodes), "" }); ok {
+	out := redeployOn(d, placeNodes(a), len(a.Declared) > 0)
+	if each, ok := placesSteps(a, x, func(d *report.Deploy, nodes []string) ([]string, string) {
+		return redeployOn(d, nodes, len(a.Declared) > 0), ""
+	}); ok {
 		out = each
 	}
 	if steps := declSteps(a); len(steps) > 0 {
@@ -447,15 +518,17 @@ func redeploySteps(a *Action, x *actAcc) []string {
 	return out
 }
 
-// redeployOn : publier puis redéployer une cible, selon l'outil qui la déploie.
-func redeployOn(d *report.Deploy, nodes []string) []string {
+// redeployOn : publier puis redéployer une cible, selon l'outil qui la déploie ; declared : un dépôt
+// déclare son image.
+func redeployOn(d *report.Deploy, nodes []string, declared bool) []string {
 	var out []string
-	manager := d.Manager
-	if manager == "" && d.Runtime == report.RuntimeKube {
-		manager = report.ManagerKubectl
-	}
+	manager := managerOf(d)
 	if w := kubeWhere(d, nodes, manager); w != "" {
 		out = append(out, w)
+	}
+	if d.Owner != "" {
+		more, _ := ownerSteps(&Action{}, d, manager)
+		return append(append(out, "Publier la nouvelle image sur votre registre."), more...)
 	}
 	switch manager {
 	case report.ManagerCoolify:
@@ -474,6 +547,10 @@ func redeployOn(d *report.Deploy, nodes []string) []string {
 		}
 		out = append(out, fmt.Sprintf("Publier la nouvelle image sur votre registre, puis : helm upgrade %s <chart> -n %s --reuse-values --set image.tag=<nouveau tag>.", shellRef(d.Release), shellRef(d.Namespace)))
 	case report.ManagerKubectl:
+		if declared {
+			out = append(out, "Publier la nouvelle image sur votre registre.", noteDeclared)
+			break
+		}
 		out = append(out, "Publier la nouvelle image sur votre registre, puis : "+kubectlImageCmd(d, "<image>", "<nouveau tag>", "")+".")
 	default:
 		out = append(out, "Reconstruire l'image, puis recréer le conteneur.")

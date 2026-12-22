@@ -13,6 +13,9 @@ import (
 )
 
 // Nom d'un nœud Kubernetes (sous-domaine DNS, RFC 1123).
+// kubeKind : un genre de ressource personnalisée et son groupe (Elasticsearch.elasticsearch.k8s.elastic.co).
+var kubeKind = regexp.MustCompile(`^[A-Z][A-Za-z0-9]{0,62}\.[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+
 var kubeNodeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
 // Version d'un kubelet (« v1.33.1+k3s1 », « v1.31.4-eks-… »).

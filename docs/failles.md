@@ -22,6 +22,8 @@ L'action dit aussi **où** agir, selon le déploiement de la cible :
 | Coolify | « Redeploy » (sans cache pour l'image de base), lien vers la ressource |
 | docker compose | `cd <dossier> && docker compose pull <service> && docker compose up -d <service>` |
 | Kubernetes, manifeste appliqué à la main | `kubectl -n <ns> set image deployment/<nom> <conteneur>=<image>:<tag>`, ou `rollout restart` pour un tag flottant |
+| Kubernetes, objet posé par un opérateur (ECK, CloudNativePG, Strimzi…) | la **ressource** à changer (`kubectl -n <ns> edit elasticsearch.elasticsearch.k8s.elastic.co <nom>`, champ `spec.version`) : l'opérateur annulerait un changement du StatefulSet. Déployée par Flux ou Argo CD, elle se change dans le dépôt, sans commande |
+| Kubernetes, image déclarée dans un dépôt surveillé | le fichier à changer ou la PR à fusionner, jamais `kubectl set image` |
 | Release Helm (chart tiers) | monter **le chart**, pas l'image : `helm upgrade <release> <dépôt>/<chart> --reuse-values --version <x>` |
 | Flux (`HelmRelease`, `Kustomization`), Argo CD | changer la version **dans le dépôt GitOps** (pas dans le cluster, l'outil la remettrait), puis `flux reconcile …` / `argocd app sync …` |
 | Instance Incus | `incus exec [--project p] <instance> -- sh -c 'apt update && apt upgrade -y'` |

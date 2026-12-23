@@ -252,7 +252,7 @@ func TestExportFollowsRules(t *testing.T) {
 	h := srv.Handler()
 	_, page, _ := get(t, h, "GET", "/failles?f=paquet:contient:openssl", nil)
 	link := regexp.MustCompile(`href="(/failles/export\?[^"]*format=json[^"]*)"`).FindStringSubmatch(page)
-	if link == nil || !strings.Contains(link[1], "openssl") {
+	if len(link) != 2 || !strings.Contains(link[1], "openssl") {
 		t.Fatalf("l'export ne reprend pas la règle : %v", link)
 	}
 	for url, want := range map[string]bool{

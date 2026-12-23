@@ -13,9 +13,11 @@ type row struct {
 }
 
 var schema = Schema[row]{
-	{Key: "gravite", Label: "Gravité", Kind: Enum, Text: func(r row) string { return r.sev },
+	{
+		Key: "gravite", Label: "Gravité", Kind: Enum, Text: func(r row) string { return r.sev },
 		Num:     func(r row) float64 { return float64(len(r.sev)) },
-		Choices: []Choice{{"critique", "Critique"}, {"haute", "Haute"}, {"basse", "Basse"}}},
+		Choices: []Choice{{"critique", "Critique"}, {"haute", "Haute"}, {"basse", "Basse"}},
+	},
 	{Key: "paquet", Label: "Paquet", Kind: Text, Text: func(r row) string { return r.pkg }},
 	{Key: "score", Label: "Score", Kind: Number, Num: func(r row) float64 { return r.score }},
 }

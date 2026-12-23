@@ -17,25 +17,25 @@ type historyBar struct {
 }
 
 // historyFormParams : les filtres que le menu « + Filtre » règle lui-même.
-var historyFormParams = []string{"q", "severity", paramNode, paramProject, paramFolder, "kev"}
+var historyFormParams = []string{"q", paramSeverity, paramNode, paramProject, paramFolder, paramKEV}
 
 func (d historyQuery) bar() historyBar {
 	var b historyBar
 	chip := func(set bool, key, field, value string) {
 		if set {
-			b.Chips = append(b.Chips, grid.Chip{Field: field, Op: "est", Value: value, Remove: d.With(key, "")})
+			b.Chips = append(b.Chips, grid.Chip{Field: field, Op: grid.Is, Value: value, Remove: d.With(key, "")})
 		}
 	}
 	if !d.Day.IsZero() {
-		b.Chips = append(b.Chips, grid.Chip{Field: "Jour", Op: "est", Value: dayLabel(d.Day), Remove: d.With(paramPeriod, "7")})
+		b.Chips = append(b.Chips, grid.Chip{Field: "Jour", Op: grid.Is, Value: dayLabel(d.Day), Remove: d.With(paramPeriod, "7")})
 	}
-	chip(d.Severity != "", "severity", "Gravité", severityName(d.Severity))
-	chip(d.KEV, "kev", "Exploitée", "Oui")
-	chip(d.Node != "", paramNode, "Machine", d.Node)
-	chip(d.Project != "", paramProject, "Projet", d.Project)
+	chip(d.Severity != "", paramSeverity, "Gravité", severityName(d.Severity))
+	chip(d.KEV, paramKEV, "Exploitée", "Oui")
+	chip(d.Node != "", paramNode, labelMachine, d.Node)
+	chip(d.Project != "", paramProject, labelProject, d.Project)
 	chip(d.Folder != "", paramFolder, "Dossier", folderLabel(d.Folder))
-	chip(d.Target != "", paramTarget, "Cible", d.Target)
-	chip(d.Package != "", paramPackage, "Paquet", d.Package)
+	chip(d.Target != "", paramTarget, labelTarget, d.Target)
+	chip(d.Package != "", paramPackage, labelPackage, d.Package)
 	values := d.values("", "")
 	for _, k := range slices.Sorted(maps.Keys(values)) {
 		h := grid.Hidden{Name: k, Value: values.Get(k)}

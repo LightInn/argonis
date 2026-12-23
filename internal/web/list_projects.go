@@ -30,12 +30,12 @@ var targetViews = []struct{ key, label string }{
 var targetParams = []string{"q", paramView, grid.ParamFilter, grid.ParamSort}
 
 var targetColumns = []grid.Column{
-	{Key: "cible", Label: "Cible", Field: colTarget},
-	{Key: "projet", Label: "Projet", Field: "projet"},
-	{Key: "machine", Label: "Machine", Field: "machine"},
-	{Key: "gestes", Label: "Gestes", Field: "gestes"},
-	{Key: "failles", Label: "Failles", Field: "failles"},
-	{Key: "critiques", Label: "Critiques", Field: "critiques"},
+	{Key: "cible", Label: labelTarget, Field: colTarget},
+	{Key: fieldProject, Label: labelProject, Field: fieldProject},
+	{Key: fieldMachine, Label: labelMachine, Field: fieldMachine},
+	{Key: fieldTodo, Label: labelTodo, Field: fieldTodo},
+	{Key: fieldVulns, Label: labelVulns, Field: fieldVulns},
+	{Key: fieldCrit, Label: labelCrit, Field: fieldCrit},
 	{Key: "expo", Label: "Exposition", Field: "exposee"},
 }
 
@@ -96,16 +96,16 @@ func targetSchema(rows []*targetRow) grid.Schema[*targetRow] {
 	}
 	bools := []grid.Choice{{Value: yes, Label: "Oui"}, {Value: no, Label: "Non"}}
 	return grid.Schema[*targetRow]{
-		{Key: colTarget, Label: "Cible", Kind: grid.Text, Text: func(t *targetRow) string { return t.Name }},
-		{Key: "projet", Label: "Projet", Kind: grid.Enum, Choices: distinct(project), Text: project},
-		{Key: "machine", Label: "Machine", Kind: grid.Enum, Choices: distinct(node), Text: node},
+		{Key: colTarget, Label: labelTarget, Kind: grid.Text, Text: func(t *targetRow) string { return t.Name }},
+		{Key: fieldProject, Label: labelProject, Kind: grid.Enum, Choices: distinct(project), Text: project},
+		{Key: fieldMachine, Label: labelMachine, Kind: grid.Enum, Choices: distinct(node), Text: node},
 		{Key: "dossier", Label: "Dossier", Kind: grid.Enum, Choices: distinct(folder), Text: folder},
 		{Key: "image", Label: "Image", Kind: grid.Text, Text: func(t *targetRow) string { return t.Image }},
 		{Key: "exposee", Label: "Exposée", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Exposed) }},
 		{Key: "telle", Label: "Utilisée telle quelle", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Used) }},
-		{Key: "gestes", Label: "Gestes", Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Gestes })},
-		{Key: "failles", Label: "Failles", Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Failles })},
-		{Key: "critiques", Label: "Critiques", Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Critiques })},
+		{Key: fieldTodo, Label: labelTodo, Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Gestes })},
+		{Key: fieldVulns, Label: labelVulns, Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Failles })},
+		{Key: fieldCrit, Label: labelCrit, Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Critiques })},
 	}
 }
 
@@ -126,19 +126,7 @@ func (d *projetsData) targetList(q url.Values) {
 		q.Set(paramView, view)
 	}
 	st := grid.State{Path: path, Query: q}
-	presets := make([]grid.Preset, len(targetViews))
-	for i, v := range targetViews {
-		n := len(d.Groups)
-		if v.key != "" {
-			n = 0
-			for _, r := range rows {
-				if r.inView(v.key) {
-					n++
-				}
-			}
-		}
-		presets[i] = grid.Preset{Label: v.label, Set: url.Values{paramView: {v.key}}, Count: n}
-	}
+	presets := targetPresets(rows, len(d.Groups))
 	chips := schema.Chips(st, rules)
 	d.List = gridView{Bar: grid.Bar{
 		Path:  path,
@@ -154,19 +142,32 @@ func (d *projetsData) targetList(q url.Values) {
 	if !d.Flat {
 		return
 	}
-	match := schema.Matcher(rules)
-	needle := strings.ToLower(query)
-	var kept []*targetRow
-	for _, r := range rows {
-		if !r.inView(view) || match != nil && !match(r) {
-			continue
-		}
-		if needle != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Image+" "+r.Project+" "+r.Node), needle) {
-			continue
-		}
-		kept = append(kept, r)
-	}
 	order := schema.ParseSort(q)
-	d.Rows = schema.Apply(kept, nil, order)
+	d.Rows = schema.Apply(shownTargets(rows, view, query), rules, order)
 	d.List.Heads = schema.Heads(st, order, targetColumns)
+}
+
+// targetPresets : les vues et leurs comptes ; « Par groupe » compte les groupes.
+func targetPresets(rows []*targetRow, groups int) []grid.Preset {
+	presets := make([]grid.Preset, len(targetViews))
+	for i, v := range targetViews {
+		n := groups
+		if v.key != "" {
+			n = len(shownTargets(rows, v.key, ""))
+		}
+		presets[i] = grid.Preset{Label: v.label, Set: url.Values{paramView: {v.key}}, Count: n}
+	}
+	return presets
+}
+
+// shownTargets : les cibles d'une vue que la recherche retient.
+func shownTargets(rows []*targetRow, view, query string) []*targetRow {
+	needle := strings.ToLower(query)
+	var out []*targetRow
+	for _, r := range rows {
+		if r.inView(view) && strings.Contains(strings.ToLower(r.Name+" "+r.Image+" "+r.Project+" "+r.Node), needle) {
+			out = append(out, r)
+		}
+	}
+	return out
 }

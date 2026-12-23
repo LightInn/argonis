@@ -163,8 +163,9 @@ func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Value
 	now := time.Now()
 	schema := findingSchema(nil, now)
 	match := schema.Matcher(schema.Parse(q))
+	ctx := r.Context()
 	each := func(fn func(*store.Finding)) error {
-		return s.Store.EachFinding(r.Context(), f, func(x *store.Finding) {
+		return s.Store.EachFinding(ctx, f, func(x *store.Finding) {
 			if match == nil || match(x) {
 				fn(x)
 			}

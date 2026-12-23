@@ -3,6 +3,7 @@ package web
 // « Versions » sur le moteur commun : une vue par type de montée présent, recherche et filtres.
 
 import (
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -28,7 +29,7 @@ func bumpSchema(bumps []store.Bump) grid.Schema[store.Bump] {
 	kind := func(b store.Bump) string { return b.Kind }
 	return grid.Schema[store.Bump]{
 		{Key: "depot", Label: "Dépôt", Kind: grid.Enum, Choices: distinct(scope), Text: scope},
-		{Key: "genre", Label: "Genre", Kind: grid.Enum, Choices: distinct(kind), Text: kind},
+		{Key: "genre", Label: labelKind, Kind: grid.Enum, Choices: distinct(kind), Text: kind},
 		{Key: "composant", Label: "Composant", Kind: grid.Text, Text: func(b store.Bump) string { return b.Name }},
 		{Key: "fichier", Label: "Fichier", Kind: grid.Text, Text: func(b store.Bump) string { return b.File }},
 	}
@@ -42,23 +43,7 @@ func bumpList(q url.Values, bumps []store.Bump) (gridView, []store.Bump) {
 	query := strings.TrimSpace(q.Get("q"))
 	view := q.Get(paramView)
 	st := grid.State{Path: path, Query: q}
-	var types []string
-	for _, b := range bumps {
-		if !slices.Contains(types, b.Type) {
-			types = append(types, b.Type)
-		}
-	}
-	slices.Sort(types)
-	presets := []grid.Preset{{Label: "Tout", Set: url.Values{paramView: {""}}, Count: len(bumps)}}
-	for _, t := range types {
-		n := 0
-		for _, b := range bumps {
-			if b.Type == t {
-				n++
-			}
-		}
-		presets = append(presets, grid.Preset{Label: t, Set: url.Values{paramView: {t}}, Count: n})
-	}
+	presets := bumpPresets(bumps)
 	chips := schema.Chips(st, rules)
 	bar := grid.Bar{Path: path, Tabs: st.Tabs(presets), Chips: chips, Menus: schema.Menus(st, rules), Query: query, Keep: st.Hidden("q")}
 	if len(chips) > 0 || query != "" {
@@ -68,13 +53,24 @@ func bumpList(q url.Values, bumps []store.Bump) (gridView, []store.Bump) {
 	needle := strings.ToLower(query)
 	kept := make([]store.Bump, 0, len(bumps))
 	for _, b := range bumps {
-		if view != "" && b.Type != view || match != nil && !match(b) {
-			continue
+		ofView := view == "" || b.Type == view
+		if ofView && (match == nil || match(b)) && strings.Contains(strings.ToLower(b.Name+" "+b.File+" "+b.Scope), needle) {
+			kept = append(kept, b)
 		}
-		if needle != "" && !strings.Contains(strings.ToLower(b.Name+" "+b.File+" "+b.Scope), needle) {
-			continue
-		}
-		kept = append(kept, b)
 	}
 	return gridView{Bar: bar}, kept
+}
+
+// bumpPresets : « Tout », puis une vue par type de montée présent.
+func bumpPresets(bumps []store.Bump) []grid.Preset {
+	counts := map[string]int{}
+	for _, b := range bumps {
+		counts[b.Type]++
+	}
+	presets := make([]grid.Preset, 0, 1+len(counts))
+	presets = append(presets, grid.Preset{Label: labelAll, Set: url.Values{paramView: {""}}, Count: len(bumps)})
+	for _, t := range slices.Sorted(maps.Keys(counts)) {
+		presets = append(presets, grid.Preset{Label: t, Set: url.Values{paramView: {t}}, Count: counts[t]})
+	}
+	return presets
 }

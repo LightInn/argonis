@@ -17,6 +17,33 @@ import (
 	"github.com/LightInn/argonis/internal/web/grid"
 )
 
+// Paramètres d'adresse, champs et libellés communs aux listes.
+const (
+	paramSeverity  = "severity"
+	paramKEV       = "kev"
+	paramDays      = "since"
+	paramFixable   = "fixable"
+	paramNoise     = "noise"
+	feedEPSS       = "epss"
+	paramRelevance = "relevance"
+
+	fieldMachine = "machine"
+	fieldProject = "projet"
+	fieldTodo    = "gestes"
+	fieldVulns   = "failles"
+	fieldCrit    = "critiques"
+
+	labelAll     = "Tout"
+	labelMachine = "Machine"
+	labelProject = "Projet"
+	labelTarget  = "Cible"
+	labelPackage = "Paquet"
+	labelKind    = "Genre"
+	labelTodo    = "Gestes"
+	labelVulns   = "Failles"
+	labelCrit    = "Critiques"
+)
+
 // Valeurs des champs oui/non.
 const (
 	yes = "oui"
@@ -97,6 +124,11 @@ func findingSchema(facets *findingFacets, now time.Time) grid.Schema[*store.Find
 	if facets == nil {
 		facets = &findingFacets{}
 	}
+	return append(flawFields(), placeFields(facets, now)...)
+}
+
+// flawFields : ce qui tient à la faille elle-même.
+func flawFields() grid.Schema[*store.Finding] {
 	yesNoChoices := fixedChoices(yes, "Oui", no, "Non")
 	impacts := make([]grid.Choice, len(impact.All))
 	for i, t := range impact.All {
@@ -107,45 +139,69 @@ func findingSchema(facets *findingFacets, now time.Time) grid.Schema[*store.Find
 		statuses[i] = grid.Choice{Value: st, Label: store.StatusLabel(st)}
 	}
 	return grid.Schema[*store.Finding]{
-		{Key: colSeverity, Label: "Gravité", Kind: grid.Enum, Num: severityWeight,
+		{
+			Key: colSeverity, Label: "Gravité", Kind: grid.Enum, Num: severityWeight,
 			Text:    func(f *store.Finding) string { return strings.ToLower(f.Severity) },
-			Choices: fixedChoices("critical", "Critique", "high", "Haute", "medium", "Moyenne", "low", "Basse", "unknown", "Inconnue")},
-		{Key: colPriority, Label: "Priorité", Kind: grid.Enum,
+			Choices: fixedChoices("critical", "Critique", "high", "Haute", "medium", "Moyenne", "low", "Basse", "unknown", "Inconnue"),
+		},
+		{
+			Key: colPriority, Label: "Priorité", Kind: grid.Enum,
 			Num:  func(f *store.Finding) float64 { return float64(f.Priority) },
 			Text: func(f *store.Finding) string { return store.PriorityLevel(f.Priority) },
 			Choices: fixedChoices(store.PriorityUrgent, "Urgente", store.PriorityHigh, "Haute",
-				store.PriorityMedium, "Moyenne", store.PriorityLow, "Basse")},
-		{Key: colFix, Label: "Correctif publié", Kind: grid.Enum, Choices: yesNoChoices,
+				store.PriorityMedium, "Moyenne", store.PriorityLow, "Basse"),
+		},
+		{
+			Key: colFix, Label: "Correctif publié", Kind: grid.Enum, Choices: yesNoChoices,
 			Num: func(f *store.Finding) float64 {
 				if f.Fixed != "" {
 					return 1
 				}
 				return 0
 			},
-			Text: func(f *store.Finding) string { return yesNo(f.Fixed != "") }},
-		{Key: "exploitee", Label: "Exploitée en vrai", Kind: grid.Enum, Choices: yesNoChoices,
-			Text: func(f *store.Finding) string { return yesNo(f.KEV) }},
-		{Key: "impact", Label: "Impact", Kind: grid.Enum, Choices: impacts,
-			Text: func(f *store.Finding) string { return f.Impact }},
-		{Key: "suivi", Label: "Suivi", Kind: grid.Enum, Choices: statuses,
+			Text: func(f *store.Finding) string { return yesNo(f.Fixed != "") },
+		},
+		{
+			Key: "exploitee", Label: "Exploitée en vrai", Kind: grid.Enum, Choices: yesNoChoices,
+			Text: func(f *store.Finding) string { return yesNo(f.KEV) },
+		},
+		{
+			Key: "impact", Label: "Impact", Kind: grid.Enum, Choices: impacts,
+			Text: func(f *store.Finding) string { return f.Impact },
+		},
+		{
+			Key: "suivi", Label: "Suivi", Kind: grid.Enum, Choices: statuses,
 			Text: func(f *store.Finding) string {
 				if f.Status == "" {
 					return store.StatusOpen
 				}
 				return f.Status
-			}},
-		{Key: "machine", Label: "Machine", Kind: grid.Enum, Choices: choices(facets.nodes),
-			Text: func(f *store.Finding) string { return f.Node }},
-		{Key: "projet", Label: "Projet", Kind: grid.Enum, Choices: choices(facets.projects), Text: displayProject},
-		{Key: colTarget, Label: "Cible", Kind: grid.Text, Text: displayTarget},
-		{Key: colPackage, Label: "Paquet", Kind: grid.Text, Text: func(f *store.Finding) string { return f.Package }},
+			},
+		},
+	}
+}
+
+// placeFields : où elle est, et depuis quand.
+func placeFields(facets *findingFacets, now time.Time) grid.Schema[*store.Finding] {
+	return grid.Schema[*store.Finding]{
+		{
+			Key: fieldMachine, Label: labelMachine, Kind: grid.Enum, Choices: choices(facets.nodes),
+			Text: func(f *store.Finding) string { return f.Node },
+		},
+		{Key: fieldProject, Label: labelProject, Kind: grid.Enum, Choices: choices(facets.projects), Text: displayProject},
+		{Key: colTarget, Label: labelTarget, Kind: grid.Text, Text: displayTarget},
+		{Key: colPackage, Label: labelPackage, Kind: grid.Text, Text: func(f *store.Finding) string { return f.Package }},
 		{Key: colVuln, Label: "Identifiant", Kind: grid.Text, Text: displayID},
-		{Key: "ecosysteme", Label: "Écosystème", Kind: grid.Enum, Choices: choices(facets.ecosystems),
-			Text: func(f *store.Finding) string { return f.Ecosystem }},
+		{
+			Key: "ecosysteme", Label: "Écosystème", Kind: grid.Enum, Choices: choices(facets.ecosystems),
+			Text: func(f *store.Finding) string { return f.Ecosystem },
+		},
 		{Key: "score", Label: "Score CVSS", Kind: grid.Number, Num: func(f *store.Finding) float64 { return f.Score }},
-		{Key: "epss", Label: "EPSS (%)", Kind: grid.Number, Num: func(f *store.Finding) float64 { return f.EPSS * 100 }},
-		{Key: colAge, Label: "Vue depuis (jours)", Kind: grid.Number,
-			Num: func(f *store.Finding) float64 { return now.Sub(f.FirstSeen).Hours() / 24 }},
+		{Key: feedEPSS, Label: "EPSS (%)", Kind: grid.Number, Num: func(f *store.Finding) float64 { return f.EPSS * 100 }},
+		{
+			Key: colAge, Label: "Vue depuis (jours)", Kind: grid.Number,
+			Num: func(f *store.Finding) float64 { return now.Sub(f.FirstSeen).Hours() / 24 },
+		},
 	}
 }
 
@@ -169,13 +225,13 @@ var findingPresets = [presetCount]struct {
 }{
 	presetMine:      {"Me concernent", nil},
 	presetUrgent:    {"Urgentes", url.Values{"priority": {store.PriorityUrgent}}},
-	presetExploited: {"Exploitées", url.Values{"kev": {"1"}}},
-	presetNew:       {"Nouvelles", url.Values{"since": {"7"}}},
-	presetFix:       {"Avec correctif", url.Values{"fixable": {"1"}}},
-	presetWaiting:   {"Sans correctif", url.Values{"fixable": {"0"}}},
+	presetExploited: {"Exploitées", url.Values{paramKEV: {"1"}}},
+	presetNew:       {"Nouvelles", url.Values{paramDays: {"7"}}},
+	presetFix:       {"Avec correctif", url.Values{paramFixable: {"1"}}},
+	presetWaiting:   {"Sans correctif", url.Values{paramFixable: {"0"}}},
 	presetDismissed: {"Écartées", url.Values{"dismissed": {"1"}}},
-	presetNoise:     {"Bruit", url.Values{"relevance": {"noise"}}},
-	presetAll:       {"Tout", url.Values{"relevance": {periodAll}}},
+	presetNoise:     {"Bruit", url.Values{paramRelevance: {paramNoise}}},
+	presetAll:       {labelAll, url.Values{paramRelevance: {periodAll}}},
 }
 
 // presetBits : les presets où tombe un constat. Le reflet exact du filtre du store
@@ -264,7 +320,7 @@ type sevShare struct {
 
 var findingColumns = []grid.Column{
 	{Key: "faille", Label: "Faille", Field: colVuln},
-	{Key: "paquet", Label: "Paquet", Field: colPackage},
+	{Key: "paquet", Label: labelPackage, Field: colPackage},
 	{Key: "ou", Label: "Où", Field: colTarget},
 	{Key: "gravite", Label: "Gravité", Field: colSeverity},
 	{Key: "priorite", Label: "Priorité", Field: colPriority},
@@ -273,7 +329,7 @@ var findingColumns = []grid.Column{
 }
 
 // findingParams : les paramètres que la liste des constats recopie dans ses liens.
-var findingParams = []string{"q", "severity", "priority", "kev", "since", "fixable", "dismissed", "relevance", "fold", grid.ParamFilter, grid.ParamSort}
+var findingParams = []string{"q", paramSeverity, "priority", paramKEV, paramDays, paramFixable, "dismissed", paramRelevance, "fold", grid.ParamFilter, grid.ParamSort}
 
 // listQuery : de l'adresse, les seuls paramètres de la liste, plus le dossier et l'étiquette
 // que le serveur applique. Rien d'autre n'est recopié dans la page : une adresse forgée n'y
@@ -304,12 +360,12 @@ func findingView(path string, q url.Values, f store.FindingFilter, facets *findi
 	// Les filtres que les presets ne disent pas, venus d'une adresse ancienne ou d'un lien
 	legacy := func(param, field, value string, shown bool) {
 		if shown {
-			chips = append(chips, grid.Chip{Field: field, Op: "est", Value: value, Remove: st.Href(nil, param)})
+			chips = append(chips, grid.Chip{Field: field, Op: grid.Is, Value: value, Remove: st.Href(nil, param)})
 		}
 	}
-	legacy("severity", "Gravité", severityName(f.Severity), f.Severity != "")
+	legacy(paramSeverity, "Gravité", severityName(f.Severity), f.Severity != "")
 	legacy("priority", "Priorité", f.Priority+" et plus", f.Priority != "" && f.Priority != store.PriorityUrgent)
-	legacy("relevance", "Pertinence", relevance.Label(f.Relevance), f.Relevance == relevance.Unlikely || f.Relevance == relevance.Unused)
+	legacy(paramRelevance, "Pertinence", relevance.Label(f.Relevance), f.Relevance == relevance.Unlikely || f.Relevance == relevance.Unused)
 	bar := grid.Bar{
 		Path:  path,
 		Tabs:  st.Tabs(presets),
@@ -319,7 +375,7 @@ func findingView(path string, q url.Values, f store.FindingFilter, facets *findi
 		Keep:  st.Hidden("q"),
 	}
 	if len(chips) > 0 || f.Query != "" {
-		drop := []string{"q", grid.ParamFilter, "severity"}
+		drop := []string{"q", grid.ParamFilter, paramSeverity}
 		bar.Clear = st.Href(nil, drop...)
 	}
 	v := gridView{Bar: bar, Heads: schema.Heads(st, schema.ParseSort(q), findingColumns)}

@@ -772,11 +772,11 @@ func (g *targetGroup) add(t store.TargetSummary) {
 func filterFrom(q url.Values) store.FindingFilter {
 	f := store.FindingFilter{
 		TargetID:    q.Get("target"),
-		Severity:    strings.ToUpper(q.Get("severity")),
+		Severity:    strings.ToUpper(q.Get(paramSeverity)),
 		Query:       q.Get("q"),
-		FixableOnly: q.Get("fixable") == "1",
-		WaitingOnly: q.Get("fixable") == "0",
-		KEVOnly:     q.Get("kev") == "1",
+		FixableOnly: q.Get(paramFixable) == "1",
+		WaitingOnly: q.Get(paramFixable) == "0",
+		KEVOnly:     q.Get(paramKEV) == "1",
 		Priority:    q.Get("priority"),
 		Dismissed:   q.Get("dismissed") == "1",
 		Relevance:   relevanceParam(q.Get("relevance")),
@@ -787,7 +787,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
 		f.Offset = o
 	}
-	if d, err := strconv.Atoi(q.Get("since")); err == nil && d > 0 && d <= 365 {
+	if d, err := strconv.Atoi(q.Get(paramDays)); err == nil && d > 0 && d <= 365 {
 		f.Since = time.Now().AddDate(0, 0, -d)
 	}
 	if store.MinPriority(f.Priority) == 0 {
@@ -805,7 +805,7 @@ func relevanceParam(v string) string {
 	switch v {
 	case periodAll:
 		return ""
-	case "noise", relevance.Unlikely, relevance.Unused:
+	case paramNoise, relevance.Unlikely, relevance.Unused:
 		return v
 	}
 	return relevance.Relevant
@@ -821,7 +821,7 @@ const (
 )
 
 func isNoiseView(r string) bool {
-	return r == "noise" || r == relevance.Unlikely || r == relevance.Unused
+	return r == paramNoise || r == relevance.Unlikely || r == relevance.Unused
 }
 
 // findingsPage lit une page de constats et l'adresse de la suivante ("" : c'est la dernière).
@@ -917,39 +917,39 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	crit, err := s.Store.Criticality(r.Context(), t.ID)
+	d := targetData{Tab: pageProjets, Version: s.Version, OriginWhy: t.OriginWhy(), Target: t, Filter: f, Rows: rows, Now: time.Now()}
+	if err := s.targetContext(r.Context(), &d); err != nil {
+		s.fail(w, err)
+		return
+	}
+	facets, err := s.facetsOf(r.Context(), t.ID, d.Now)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	ov, err := s.Store.OriginOverride(r.Context(), t.ID)
-	if err != nil {
-		s.fail(w, err)
-		return
+	d.List = findingView("/targets/"+url.PathEscape(t.ID), listQuery(r.Context(), q, findingParams), f, facets, rows.Sev, d.Now)
+	s.renderCached(w, r, key, "target", "layout", d)
+}
+
+// targetContext : ce que la fiche montre autour de la liste des constats.
+func (s *Server) targetContext(ctx context.Context, d *targetData) (err error) {
+	id := d.Target.ID
+	if d.Criticality, err = s.Store.Criticality(ctx, id); err != nil {
+		return err
 	}
-	topo, err := s.Store.TopologyOf(r.Context(), t.ID)
-	if err != nil {
-		s.fail(w, err)
-		return
+	if d.OriginSet, err = s.Store.OriginOverride(ctx, id); err != nil {
+		return err
 	}
-	plan, err := s.Store.Actions(r.Context(), "", t.ID)
-	if err != nil {
-		s.fail(w, err)
-		return
+	if d.Topology, err = s.Store.TopologyOf(ctx, id); err != nil {
+		return err
 	}
-	svcs, err := s.Store.HostServicesView(r.Context(), t.ID)
+	plan, err := s.Store.Actions(ctx, "", id)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return err
 	}
-	now := time.Now()
-	facets, err := s.facetsOf(r.Context(), t.ID, now)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	list := findingView("/targets/"+url.PathEscape(t.ID), listQuery(r.Context(), q, findingParams), f, facets, rows.Sev, now)
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, OriginWhy: t.OriginWhy(), Topology: topo, Target: t, Filter: f, Rows: rows, List: list, Now: now, Actions: plan.Actions, Services: svcs})
+	d.Actions = plan.Actions
+	d.Services, err = s.Store.HostServicesView(ctx, id)
+	return err
 }
 
 type vulnData struct {
@@ -1077,7 +1077,7 @@ var funcs = template.FuncMap{
 		return ""
 	},
 	"sinceDays":  func(t time.Time) int { return int(time.Since(t).Hours()/24 + 0.5) },
-	"feedNames":  func() []string { return []string{"kev", "epss"} },
+	"feedNames":  func() []string { return []string{paramKEV, feedEPSS} },
 	"upper":      strings.ToUpper,
 	"priorities": func() []string { return []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} },
 	"percent": func(f float64) string {

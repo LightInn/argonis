@@ -73,7 +73,7 @@ func (d settingsData) connSources() connState {
 	}
 	st := connState{On: on > 0, Text: fmt.Sprintf("%d sur %d actives", on, len(sourceKeys))}
 	var failed []string
-	for _, name := range []string{"kev", "epss"} {
+	for _, name := range []string{paramKEV, feedEPSS} {
 		if f, ok := d.Feeds[name]; ok && f.Error != "" {
 			failed = append(failed, strings.ToUpper(name))
 		}

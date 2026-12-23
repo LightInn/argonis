@@ -22,26 +22,26 @@ var transient = []string{"offset", "rows", paramAdd, paramOp, paramValue}
 func (st State) Href(set url.Values, drop ...string) string {
 	v := url.Values{}
 	for k, vs := range st.Query {
-		if slices.Contains(drop, k) || slices.Contains(transient, k) {
-			continue
-		}
-		for _, x := range vs {
-			if x != "" {
-				v.Add(k, x)
-			}
+		if !slices.Contains(drop, k) && !slices.Contains(transient, k) {
+			addValues(v, k, vs)
 		}
 	}
 	for k, vs := range set {
-		for _, x := range vs {
-			if x != "" {
-				v.Add(k, x)
-			}
-		}
+		addValues(v, k, vs)
 	}
 	if len(v) == 0 {
 		return st.Path
 	}
 	return st.Path + "?" + v.Encode()
+}
+
+// addValues ajoute les valeurs non vides.
+func addValues(v url.Values, k string, values []string) {
+	for _, x := range values {
+		if x != "" {
+			v.Add(k, x)
+		}
+	}
 }
 
 // Canonical : l'adresse de la vue telle que le moteur l'a comprise (règles écrites en f).
@@ -219,38 +219,43 @@ func (s Schema[T]) Heads(st State, order Sort, cols []Column) []Head {
 			out[i] = h
 			continue
 		}
+		// les mesures commencent par la plus grande
 		first := c.Field
 		if f.Kind == Number || f.Num != nil && f.Kind == Enum {
 			first = "-" + c.Field
 		}
-		next := first
-		if order.Key == c.Field {
-			h.Dir = 1
-			current := c.Field
-			if order.Desc {
-				h.Dir, current = -1, "-"+c.Field
-			}
-			next = ""
-			if current == first {
-				if next = "-" + c.Field; order.Desc {
-					next = c.Field
-				}
-			}
-		}
+		var next string
+		h.Dir, next = cycle(c.Field, first, order)
 		h.Href = st.Href(url.Values{ParamSort: {next}}, ParamSort)
 		out[i] = h
 	}
 	return out
 }
 
+// cycle : le sens du tri en place sur la colonne (1, -1 ou 0) et ce que demande le clic
+// suivant : first, puis l'inverse, puis plus de tri.
+func cycle(field, first string, order Sort) (dir int, next string) {
+	if order.Key != field {
+		return 0, first
+	}
+	current, reverse := field, "-"+field
+	dir = 1
+	if order.Desc {
+		current, reverse, dir = "-"+field, field, -1
+	}
+	if current != first {
+		return dir, ""
+	}
+	return dir, reverse
+}
+
 // Bar : tout ce qu'un gabarit lit pour la barre d'une liste.
 type Bar struct {
-	Path     string
-	Tabs     []Tab
-	Chips    []Chip
-	Menus    []Menu
-	Query    string   // la recherche libre
-	Keep     []Hidden // à conserver quand la recherche redemande la liste
-	Clear    string   // "" : aucun filtre à effacer
-	Sortable []Head
+	Path  string
+	Tabs  []Tab
+	Chips []Chip
+	Menus []Menu
+	Query string   // la recherche libre
+	Keep  []Hidden // à conserver quand la recherche redemande la liste
+	Clear string   // "" : aucun filtre à effacer
 }

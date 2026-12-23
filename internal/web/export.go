@@ -80,11 +80,11 @@ func exportURL(folder, label string, f store.FindingFilter, format, sep string, 
 	}
 	set("sep", sep, sep != "")
 	set("target", f.TargetID, f.TargetID != "")
-	set("severity", strings.ToLower(f.Severity), f.Severity != "")
+	set(paramSeverity, strings.ToLower(f.Severity), f.Severity != "")
 	set("q", f.Query, f.Query != "")
-	set("fixable", "1", f.FixableOnly)
-	set("fixable", "0", f.WaitingOnly)
-	set("kev", "1", f.KEVOnly)
+	set(paramFixable, "1", f.FixableOnly)
+	set(paramFixable, "0", f.WaitingOnly)
+	set(paramKEV, "1", f.KEVOnly)
 	set("priority", f.Priority, f.Priority != "")
 	set("dismissed", "1", f.Dismissed)
 	switch f.Relevance {
@@ -95,7 +95,7 @@ func exportURL(folder, label string, f store.FindingFilter, format, sep string, 
 		v.Set("relevance", f.Relevance)
 	}
 	if !f.Since.IsZero() {
-		v.Set("since", strconv.Itoa(max(1, int(math.Round(time.Since(f.Since).Hours()/24)))))
+		v.Set(paramDays, strconv.Itoa(max(1, int(math.Round(time.Since(f.Since).Hours()/24)))))
 	}
 	return "/failles/export?" + v.Encode()
 }

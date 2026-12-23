@@ -64,8 +64,8 @@ type historyQuery struct {
 // historyQueryFrom lit les filtres ; une valeur inconnue vaut l'absence de filtre.
 func historyQueryFrom(q url.Values) historyQuery {
 	d := historyQuery{
-		Kind: q.Get("kind"), Period: q.Get(paramPeriod), Noise: q.Get("noise") == "1", Target: q.Get(paramTarget), Query: strings.TrimSpace(q.Get("q")),
-		Severity: strings.ToUpper(q.Get("severity")), KEV: q.Get("kev") == "1", Node: q.Get(paramNode), Project: q.Get(paramProject), Package: q.Get(paramPackage), Folder: q.Get(paramFolder),
+		Kind: q.Get("kind"), Period: q.Get(paramPeriod), Noise: q.Get(paramNoise) == "1", Target: q.Get(paramTarget), Query: strings.TrimSpace(q.Get("q")),
+		Severity: strings.ToUpper(q.Get(paramSeverity)), KEV: q.Get(paramKEV) == "1", Node: q.Get(paramNode), Project: q.Get(paramProject), Package: q.Get(paramPackage), Folder: q.Get(paramFolder),
 	}
 	if !store.HistoryKind(d.Kind) {
 		d.Kind = ""
@@ -116,14 +116,14 @@ func (d historyQuery) Filtered() bool {
 // valeur val. Choisir une période quitte le jour choisi, et inversement.
 func (d historyQuery) values(key, val string) url.Values {
 	v := map[string]string{
-		"kind": d.Kind, paramPeriod: d.Period, paramTarget: d.Target, "q": d.Query, "severity": strings.ToLower(d.Severity),
+		"kind": d.Kind, paramPeriod: d.Period, paramTarget: d.Target, "q": d.Query, paramSeverity: strings.ToLower(d.Severity),
 		paramNode: d.Node, paramProject: d.Project, paramPackage: d.Package, paramFolder: d.Folder, paramCurve: d.Days,
 	}
 	if d.Noise {
-		v["noise"] = "1"
+		v[paramNoise] = "1"
 	}
 	if d.KEV {
-		v["kev"] = "1"
+		v[paramKEV] = "1"
 	}
 	if !d.Day.IsZero() {
 		v["day"], v[paramPeriod] = d.Day.Format(time.DateOnly), ""
@@ -192,7 +192,7 @@ func (s *Server) historyRoutes() []route {
 
 type historyPeriod struct{ Value, Label string }
 
-var historyPeriods = []historyPeriod{{"1", "Aujourd'hui"}, {"7", "7 jours"}, {"30", "30 jours"}, {"90", "90 jours"}, {periodAll, "Tout"}}
+var historyPeriods = []historyPeriod{{"1", "Aujourd'hui"}, {"7", "7 jours"}, {"30", "30 jours"}, {"90", "90 jours"}, {periodAll, labelAll}}
 
 type historyGroup struct {
 	Day     time.Time
@@ -323,17 +323,17 @@ func detailURL(d historyQuery, g *store.HistoryGroup) string {
 	q := url.Values{}
 	for k, v := range map[string]string{
 		"at": g.At.UTC().Format(time.RFC3339), "of": g.Kind, "cause": g.Cause, "on": g.TargetID, "pkg": g.Package, "from": g.Version, "to": g.ToVersion,
-		"q": d.Query, "severity": strings.ToLower(d.Severity), paramNode: d.Node, paramProject: d.Project, paramPackage: d.Package, paramTarget: d.Target, paramFolder: d.Folder,
+		"q": d.Query, paramSeverity: strings.ToLower(d.Severity), paramNode: d.Node, paramProject: d.Project, paramPackage: d.Package, paramTarget: d.Target, paramFolder: d.Folder,
 	} {
 		if v != "" {
 			q.Set(k, v)
 		}
 	}
 	if d.KEV {
-		q.Set("kev", "1")
+		q.Set(paramKEV, "1")
 	}
 	if d.Noise {
-		q.Set("noise", "1")
+		q.Set(paramNoise, "1")
 	}
 	return pathHistoryDetail + "?" + q.Encode()
 }

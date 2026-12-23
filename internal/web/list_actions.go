@@ -28,7 +28,7 @@ const (
 )
 
 var actionViews = []struct{ key, label string }{
-	{"", "Tout"},
+	{"", labelAll},
 	{viewUrgent, "Urgents"},
 	{viewReady, "PR prêtes"},
 	{viewLater, "Ensuite"},
@@ -71,7 +71,8 @@ func actionTargets(a *store.Action) string {
 }
 
 func actionPackages(a *store.Action) string {
-	names := []string{a.Package, a.Image}
+	names := make([]string, 0, 2+len(a.Packages))
+	names = append(names, a.Package, a.Image)
 	for i := range a.Packages {
 		names = append(names, a.Packages[i].Name)
 	}
@@ -87,13 +88,13 @@ func actionSchema(kinds []kindCount) grid.Schema[*store.Action] {
 	}
 	bools := []grid.Choice{{Value: yes, Label: "Oui"}, {Value: no, Label: "Non"}}
 	return grid.Schema[*store.Action]{
-		{Key: fieldKind, Label: "Genre", Kind: grid.Enum, Choices: genres, Text: func(a *store.Action) string { return a.Kind }},
+		{Key: fieldKind, Label: labelKind, Kind: grid.Enum, Choices: genres, Text: func(a *store.Action) string { return a.Kind }},
 		{Key: "urgent", Label: "Urgent", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Urgent) }},
 		{Key: "exploitee", Label: "Faille exploitée", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Exploited > 0) }},
 		{Key: "concerne", Label: "Me concerne", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Relevant > 0) }},
-		{Key: "projet", Label: "Projet", Kind: grid.Text, Text: actionProjects},
-		{Key: colTarget, Label: "Cible", Kind: grid.Text, Text: actionTargets},
-		{Key: colPackage, Label: "Paquet", Kind: grid.Text, Text: actionPackages},
+		{Key: fieldProject, Label: labelProject, Kind: grid.Text, Text: actionProjects},
+		{Key: colTarget, Label: labelTarget, Kind: grid.Text, Text: actionTargets},
+		{Key: colPackage, Label: labelPackage, Kind: grid.Text, Text: actionPackages},
 		{Key: "corrige", Label: "Failles corrigées", Kind: grid.Number, Num: func(a *store.Action) float64 { return float64(a.Fixes) }},
 	}
 }
@@ -165,7 +166,7 @@ func actionBar(q url.Values, f actionFilter, counts map[string]int, total int, k
 				label = k.Label
 			}
 		}
-		chips = append(chips, grid.Chip{Field: "Genre", Op: "est", Value: label, Remove: st.Href(nil, "kind")})
+		chips = append(chips, grid.Chip{Field: labelKind, Op: grid.Is, Value: label, Remove: st.Href(nil, "kind")})
 	}
 	bar := grid.Bar{
 		Path:  path,

@@ -3,12 +3,17 @@
 <span hidden data-watch="/intrusions/etat" data-stamp="{{.Stamp}}"></span>
 <header class="hero" data-said-home="*">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
-  <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Machines}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{len .Machines}} {{plural (len .Machines) "machine" "machines"}}{{end}}</h1>
-  <p class="hero-sub">{{if .Machines}}{{if .Summary}}<b>{{.Summary}}</b>. {{end}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if not .Summary}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}{{end}}{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
+  <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Total}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{.Total}} {{plural .Total "machine" "machines"}}{{end}}</h1>
+  <p class="hero-sub">{{if .Total}}{{if .Summary}}<b>{{.Summary}}</b>. {{end}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if not .Summary}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}{{end}}{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
   <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none" data-said="controle">Contrôler maintenant</button>
-    <a class="btn ghost" href="/intrusions{{if not .Closed}}?closed=1{{end}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
+    <a class="btn ghost" href="{{.ClosedHref}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
 </header>
 
+{{if gt .Total 1}}<div class="dg-chrome" hx-boost="true" hx-target="main" hx-select="main" hx-swap="outerHTML show:none">
+<nav class="dg-tabs" aria-label="Vues">{{range .Tabs}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="n">{{.Count}}</span></a>{{end}}</nav>
+</div>
+<nav class="mx" aria-label="Aller à une machine">{{range .Tiles}}<a class="mx-{{.State}}" href="/intrusions#m-{{anchor .Node}}"><b>{{.Node}}</b><span>{{.Label}}</span></a>{{end}}</nav>
+{{end}}
 {{range .Unavailable}}<p class="small muted">Contrôle des {{.Label}} indisponible sur {{.Count}} machines ({{.Names}}) : {{.Reason}}. Les autres contrôles comptent.</p>{{end}}
 {{range .PodClusters}}<p class="small muted">Cluster {{.Cluster}} : {{if eq .Count 1}}le nœud {{.Names}} n'est pas contrôlé{{else}}les nœuds {{.Names}} ne sont pas contrôlés{{end}}. Argonis lit ce cluster depuis un pod, sans accès aux fichiers ni au réseau de ses nœuds. Pour les contrôler, installez Argonis sur la machine qui porte leurs VM (Incus, Proxmox), ou en secondaire sur chaque nœud (documentation : « Détecter une intrusion », « Un cluster k3s dans des VM »).</p>{{end}}
 
@@ -33,6 +38,7 @@
 {{end}}
 
 {{range .Machines}}{{if not .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
+{{if and .Total (not .Machines)}}<div class="dg-empty"><p class="empty">Aucune machine dans cette vue.</p><p><a class="btn secondary" href="/intrusions">Voir toutes les machines</a></p></div>{{end}}
 
 <details class="small card gap-top" id="limites"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
 <p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence. Ce qui est démontrablement d'origine est replié, avec sa provenance : fichier d'un paquet non modifié, compte système sans shell ni mot de passe, fichier écrit par pam-auth-update, cloud-init, Coolify ou le script de k3s sous sa forme exacte. Le reste est à regarder. Une mise à jour de paquets ne produit aucun signal ; ce que vous ajoutez en produit un. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>

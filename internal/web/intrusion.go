@@ -16,6 +16,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/web/grid"
 )
 
 type intrusionReason struct{ Check, Label, Reason string }
@@ -109,6 +110,11 @@ type intrusionData struct {
 	// sont contrôlés par aucun Argonis.
 	Unavailable []unavailableGroup
 	PodClusters []podCluster
+	// Vues par état (list_intrusions.go). Total : les machines avant le choix d'une vue.
+	View, ClosedHref string
+	Tabs             []grid.Tab
+	Tiles            []machineTile
+	Total            int
 }
 
 // unavailableGroup : un contrôle indisponible sur plusieurs machines, pour le même motif.
@@ -282,6 +288,7 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	d.views(r.URL.Query())
 	s.render(w, pageIntrusions, "layout", d)
 }
 

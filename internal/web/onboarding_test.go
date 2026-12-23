@@ -109,7 +109,7 @@ func TestOnboardingPlace(t *testing.T) {
 	}
 	h := srv.Handler()
 	_, b, _ := get(t, h, "GET", "/", nil)
-	if card, acts := strings.Index(b, `id="onboarding"`), strings.Index(b, `class="act-rows"`); card < 0 || acts < 0 || card > acts {
+	if card, acts := strings.Index(b, `id="onboarding"`), strings.Index(b, `class="flist t-actions"`); card < 0 || acts < 0 || card > acts {
 		t.Errorf("rien d'urgent : la carte (%d) vient en tête, avant les gestes (%d)", card, acts)
 	}
 	// La faille devient exploitée (KEV) sur une cible exposée : un geste urgent.
@@ -120,7 +120,7 @@ func TestOnboardingPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, b, _ = get(t, h, "GET", "/", nil)
-	if card, now := strings.Index(b, `id="onboarding"`), strings.Index(b, ">Maintenant <"); card < 0 || now < 0 || card < now {
+	if card, now := strings.Index(b, `id="onboarding"`), strings.Index(b, `"c-partie">Urgent<`); card < 0 || now < 0 || card < now {
 		t.Errorf("avec de l'urgent, la carte (%d) vient après les gestes urgents (%d)", card, now)
 	}
 

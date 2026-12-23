@@ -329,6 +329,7 @@
   <span class="c-ou ar-where">{{.Where}}</span>
   <span class="c-corrige ar-gain">{{.Gain}}</span>
   <span class="c-urgence ar-why" aria-hidden="true">→</span>
+  {{if .Part}}<span class="c-partie">{{.Part}}</span>{{end}}
 </a>{{end}}
 
 {{define "kindrows"}}<div class="flist t-actions">{{range .}}{{template "actionrow" .}}{{end}}</div>{{end}}

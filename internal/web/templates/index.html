@@ -37,50 +37,42 @@
 </header>
 
 {{if and (not .NoSelfUpdate) (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting)}}{{template "updatebox" .Update}}{{end}}
-{{template "status" .Status}}
-{{if not .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
+{{/* Ce qui ne peut pas attendre : une ligne chacun, avant les chiffres. */}}
 {{if .Clear}}<p class="alert clear-http"><b>Ce dashboard est servi en clair</b> : mot de passe et session lisibles sur le réseau. <a href="/parametres?tab=acces">Passer en HTTPS ou par un tunnel →</a> <button type="button" class="linkbtn" hx-post="/acces/en-clair" hx-vals='{"accept": "1"}' hx-target="closest .clear-http" hx-swap="outerHTML" hx-confirm="Accepter que le dashboard reste en clair ? L'aperçu ne le dira plus ; Réglages › Accès le rappelle et permet de revenir sur ce choix.">J'accepte ce risque</button></p>{{end}}
 {{with .IntrusionSum}}{{if .Nodes}}<p class="alert"><b>{{.Nodes}}</b> : {{.Active}} signaux d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
 {{if and (lt (len .Intrusions) 2) (not .Breach)}}{{range .Intrusions}}<p class="alert"><b>{{.Node}}</b> : {{.Active}} {{plural .Active "signal" "signaux"}} d'intrusion à regarder{{if lt .Grave .Active}}, dont {{.Grave}} {{plural .Grave "grave" "graves"}}{{end}}. <a href="/intrusions">Voir les signaux →</a></p>{{end}}{{end}}
-{{if and .Overview.Targets (not .Plan.Urgent) (not .Useful)}}<ul class="calm-facts" aria-label="En bref">
-  <li><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span></li>
-  {{if .History.Week.Resolved}}<li><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}} en 7 jours</span></li>{{end}}
-  {{if .Plan.Waiting}}{{if .Plan.WaitingNever}}<li><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}, <a href="/correctifs">à migrer</a></span></li>{{end}}{{if .Plan.WaitingFollowed}}<li><b>{{.Plan.WaitingFollowed}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></li>{{end}}{{end}}
-  {{if .Overview.Noise}}<li><b>{{.Overview.Noise}}</b><span>écartées comme bruit, <a href="/failles?relevance=noise">avec leur raison</a></span></li>{{end}}
-</ul>{{end}}
 {{range .Silent}}{{if eq .Role "primary"}}<p class="alert"><b>Le collecteur ne tourne plus</b>{{if not .LastSeen.IsZero}} depuis {{elapsed .LastSeen}}{{end}} : rien n'est analysé. {{if inPod}}Son journal : <code>{{logsCmd}}</code> ; pour le relancer : <code>{{restartCmd}}</code>.{{else}}Relancez-le avec <code>sudo systemctl restart argonis-collector</code>.{{end}}</p>
 {{else}}<p class="alert"><b>{{.Name}}</b> {{if .LastSeen.IsZero}}n'a encore rien envoyé{{else}}est muette depuis {{elapsed .LastSeen}}{{end}} : ses failles ne sont plus à jour. <a href="/parametres?tab=cluster">Voir la machine →</a></p>{{end}}{{end}}
 
-{{if .Ready}}
-<section>
-  <h2 class="section">À fusionner maintenant <span class="cap">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}}</span></h2>
-  {{range .Ready}}{{template "action" .}}{{end}}
-</section>
-{{end}}
+{{/* Les chiffres, chacun menant à son tableau. */}}
+{{if .Overview.Targets}}<nav class="ov-keys" aria-label="En bref">
+  <a class="ov-key{{if .Plan.Urgent}} hot{{end}}" href="/correctifs"><b>{{.Plan.Urgent}}</b><span>{{plural .Plan.Urgent "geste urgent" "gestes urgents"}}</span><i>sur {{.Plan.Todo}} à faire</i></a>
+  <a class="ov-key" href="/failles"><b>{{.Mine}}</b><span>{{plural .Mine "faille vous concerne" "failles vous concernent"}}</span></a>
+  {{if .Plan.WaitingFollowed}}<a class="ov-key quiet" href="/correctifs"><b>{{.Plan.WaitingFollowed}}</b><span>en attente de l'éditeur, Argonis vous prévient</span></a>{{end}}
+  {{if .Plan.WaitingNever}}<a class="ov-key" href="/correctifs"><b>{{.Plan.WaitingNever}}</b><span>en attente pour rien : système plus suivi par la sécurité{{if .Plan.WaitingNeverPaid}} (hors support payant){{end}}</span><i>à migrer</i></a>{{end}}
+  {{if .Signals}}<a class="ov-key hot" href="/intrusions"><b>{{.Signals}}</b><span>{{plural .Signals "signal d'intrusion" "signaux d'intrusion"}}</span><i>à regarder</i></a>{{end}}
+  <a class="ov-key" href="/projets"><b>{{len .Overview.Targets}}</b><span>{{plural (len .Overview.Targets) "cible surveillée" "cibles surveillées"}}</span>{{if .Silent}}<i>{{len .Silent}} {{plural (len .Silent) "machine muette" "machines muettes"}}</i>{{end}}</a>
+  {{if .History.Week.Resolved}}<a class="ov-key" href="/historique"><b>{{.History.Week.Resolved}}</b><span>{{plural .History.Week.Resolved "faille traitée" "failles traitées"}}</span><i>en 7 jours</i></a>{{end}}
+  {{if .Muted}}<a class="ov-key quiet" href="/failles?relevance=noise"><b>{{.Muted}}</b><span>{{plural .Muted "écartée comme bruit" "écartées comme bruit"}}</span><i>avec leur raison</i></a>{{end}}
+</nav>{{end}}
+{{template "status" .Status}}
+{{if not .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
 
-{{if .Now1}}
-<section>
-  <h2 class="section">Maintenant <span class="cap">{{if .NowMore}}les plus pressés{{else}}à déplier pour les étapes{{end}}</span></h2>
-  <div class="act-rows">{{range .Now1}}{{template "actionrow" .}}{{end}}</div>
+{{/* Un seul tableau : ce qui se fait, dans l'ordre. */}}
+{{if or .ReadyRows .Now1 .Next .NextKinds .Upkeep .UpkeepKinds}}
+<section aria-labelledby="todo-t">
+  <h2 class="section" id="todo-t">À traiter <a class="cap" href="/correctifs">{{.Plan.Todo}} {{plural .Plan.Todo "geste" "gestes"}} · le plan complet →</a></h2>
+  <div class="flist t-actions">{{template "acthead"}}
+    {{range .ReadyRows}}{{template "actionrow" .}}{{end}}
+    {{range .Now1}}{{template "actionrow" .}}{{end}}
+    {{range .Next}}{{template "actionrow" .}}{{end}}{{range .NextKinds}}{{template "kindlink" .}}{{end}}
+    {{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindlink" .}}{{end}}
+  </div>
   {{if .NowMore}}<p class="more-link"><a href="/correctifs">Les {{.Plan.Urgent}} gestes urgents →</a></p>{{end}}
 </section>
 {{end}}
 {{/* Avec de l'urgent, la première installation attend après les gestes : une information importante par écran. */}}
 {{if .Plan.Urgent}}{{with .Onboarding}}{{template "onboarding" .}}{{end}}{{end}}
-
-{{if or .Next .NextKinds}}
-<section>
-  <h2 class="section">Ensuite <a class="cap" href="/correctifs">{{.LaterN}} {{plural .LaterN "geste" "gestes"}} · le plan complet →</a></h2>
-  <div class="act-rows">{{range .Next}}{{template "actionrow" .}}{{end}}{{range .NextKinds}}{{template "kindlink" .}}{{end}}</div>
-</section>
-{{end}}
-{{/* Après les gestes qui corrigent de vraies failles : une migration de fin de support ne passe pas devant. */}}
-{{if or .Upkeep .UpkeepKinds}}
-<section>
-  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
-  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindlink" .}}{{end}}</div>
-</section>
-{{end}}
 
 {{if .Overview.Targets}}<div class="board gap-top">
   <section class="card span-8 deco" aria-labelledby="map-t">
@@ -97,17 +89,11 @@
   </section>
 </div>{{end}}
 
-{{if .Patches}}
-<section>
-  <h2 class="section">Correctifs devenus disponibles <span class="cap">7 derniers jours</span></h2>
-  <div class="card"><ul class="feed">{{range .Patches}}<li><b>{{.Subject}}</b> <span class="muted small">{{ago .At}}</span><div class="summary wide">{{.Summary}}</div></li>{{end}}</ul></div>
-</section>
-{{end}}
+{{if .Patches}}<details class="fold gap-top"><summary>Correctifs devenus disponibles <span class="cap">{{len .Patches}} en 7 jours</span></summary>
+  <ul class="feed">{{range .Patches}}<li><b>{{.Subject}}</b> <span class="muted small">{{ago .At}}</span><div class="summary wide">{{.Summary}}</div></li>{{end}}</ul>
+</details>{{end}}
 
-<footer class="ov-foot">
-  {{if and .Overview.Noise (or .Plan.Urgent .Useful)}}<p class="muted small"><a href="/failles?relevance=noise">{{.Overview.Noise}} failles écartées comme bruit</a>, chacune avec sa raison.</p>{{end}}
-  {{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting))}}{{template "updatebox" .Update}}{{end}}
-</footer>
+{{if and (not .NoSelfUpdate) (not (or .Update.Available .Update.Running .Update.Error .Update.Stale .Update.Restarting))}}<footer class="ov-foot">{{template "updatebox" .Update}}</footer>{{end}}
 {{end}}
 
 {{define "onboarding"}}

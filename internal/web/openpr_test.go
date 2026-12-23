@@ -151,13 +151,13 @@ func TestReadyPRsFirstOnOverview(t *testing.T) {
 	st, _ := infisicalStore(t, []store.RepoPR{renovatePR("success")})
 	srv, _ := New(st, "", "test")
 	_, body, _ := get(t, srv.Handler(), "GET", "/", nil)
-	i, j := strings.Index(body, "À fusionner maintenant"), strings.Index(body, "PR #457")
+	i, j := strings.Index(body, `"c-partie">PR prête<`), strings.Index(body, "PR #457")
 	if i < 0 || j < i {
-		t.Fatalf("section « À fusionner maintenant » attendue avant la PR :\n%s", body)
+		t.Fatalf("la ligne « PR prête » attendue avant le détail de la PR :\n%s", body)
 	}
 	st2, _ := infisicalStore(t, []store.RepoPR{renovatePR("failure")})
 	srv2, _ := New(st2, "", "test")
-	if _, body, _ = get(t, srv2.Handler(), "GET", "/", nil); strings.Contains(body, "À fusionner maintenant") {
+	if _, body, _ = get(t, srv2.Handler(), "GET", "/", nil); strings.Contains(body, `"c-partie">PR prête<`) {
 		t.Error("CI rouge : pas prête")
 	}
 }
@@ -170,7 +170,7 @@ func TestMajorPRIsToPrepare(t *testing.T) {
 	srv, _ := New(st, "", "test")
 	for _, page := range []string{"/", "/correctifs"} {
 		_, body, _ := get(t, srv.Handler(), "GET", page, nil)
-		if strings.Contains(body, "À fusionner maintenant") || !strings.Contains(body, `<span class="tag tag-leap">majeure</span>`) {
+		if strings.Contains(body, `"c-partie">PR prête<`) || !strings.Contains(body, `<span class="tag tag-leap">majeure</span>`) {
 			t.Errorf("%s : la montée majeure se prépare", page)
 		}
 	}

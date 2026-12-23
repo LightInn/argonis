@@ -642,9 +642,8 @@
   function moonPhase(d) { var p = ((d.getTime() / 86400000 - 10957.76) / 29.530588) % 1; return p < 0 ? p + 1 : p; }
   function smooth(a, b, x) { var t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); }
 
-  // [base, amplitude, fréquence] des trois plans ; sous un titre-réponse, app.js les cale dans
-  // la marge laissée sous le titre (opt.ridges).
-  var RIDGES = [[0.62, 0.05, 0.011], [0.72, 0.04, 0.017], [0.84, 0.035, 0.026]];
+  // [base, amplitude, fréquence] des trois plans.
+  var RIDGES = [[0.64, 0.05, 0.011], [0.74, 0.04, 0.017], [0.86, 0.035, 0.026]];
   function ridgeTop(i, x, H, seed, rs) {
     var r = (rs || RIDGES)[i], f = r[2], sd = seed + i * 1.7;
     return Math.round(H * r[0] + H * r[1] * (0.6 * Math.sin(x * f + sd) + 0.3 * Math.sin(2.3 * x * f + sd * 2) + 0.1 * Math.sin(5.1 * x * f + sd * 3)));
@@ -655,6 +654,8 @@
     var now = new Date(), hour = st.hour >= 0 ? st.hour : now.getHours() + now.getMinutes() / 60;
     var season = st.season || seasonOf(now), weather = st.weather || weatherAt(now, season);
     var seed = 3.1, fade = 0.28, pal = palAt(hour), RS = st.ridges || RIDGES, L = pal.light;
+    // La marge de part et d'autre du contenu : les éléments qui l'encadrent s'y logent.
+    var G = st.gutter >= 44 ? Math.min(st.gutter, 160) : 0;
     var wet = weather === "rain" || weather === "snow";
     if (weather !== "clear") {
       var gray = hex("#3a4152"), gw = weather === "cloudy" || weather === "mist" ? 0.2 : 0.36;
@@ -842,7 +843,7 @@
     }
     // un pin noir à plateaux, sur la berge de droite
     if (W > 700) {
-      var pnx = Math.round(W * 0.93), pnb = bank[pnx], pnh = Math.max(14, Math.round(th * 0.8)), pinC = night(at(hex("#24402f")), 0.5);
+      var pnx = Math.round(W * (G ? 0.85 : 0.93)), pnb = bank[pnx], pnh = Math.max(14, Math.round(th * 0.8)), pinC = night(at(hex("#24402f")), 0.5);
       for (y = 0; y < pnh; y++) rd.rect(pnx - Math.round(y * 0.25), pnb - y, 2, 1, night(mix(hex("#3a2a24"), near, 0.3), 0.5));
       [[0.55, 0.7], [0.8, 0.5], [1, 0.35]].forEach(function (p) {
         var py2 = pnb - Math.round(pnh * p[0]), pw = Math.round(pnh * p[1] * 1.6), pxc = pnx - Math.round(pnh * p[0] * 0.25);
@@ -874,6 +875,159 @@
       });
     });
     lA.flush(); if (lB) lB.flush();
+
+    var lakeMaxY = Math.max(lakeY + 8, Math.min(H - 2, lakeY + visible));
+    var boughs = [];
+    if (G) {
+      cascade(); bamboo(); branch();
+    }
+    boat();
+
+    // ---- la cascade, à droite : des strates de rocher, deux chutes et leur écume
+    function cascade() {
+      var x0 = W - G - 28, top = Math.round(H * 0.42), foot = Math.min(H - 6, lakeY + Math.round((H - lakeY) * 0.5)), mid = Math.round(top + (foot - top) * 0.52);
+      var rk = layer("sc-cliff"), rock = night(at(mix(pal.hills[0], hex("#3d4358"), 0.4 + 0.2 * L)), 0.3), shade = mix(rock, [0, 0, 0, 255], 0.34), lit = mix(rock, pal.rim, 0.5);
+      var cap = season === "winter" ? night(at(hex("#dfe6f0")), 0.3) : night(at(hex("#3f6b45")), 0.4), Rk = rng(53);
+      // des strates : chacune avance un peu plus que celle du dessus, avec son arête éclairée
+      for (var yy = top, n = 0; yy < H; n++) {
+        var hgt = 12 + Math.floor(Rk() * 18), t4 = Math.min(1, (yy - top) / Math.max(foot - top, 1));
+        var edge = Math.round(x0 + G * 0.42 * (1 - t4) + (Rk() - 0.5) * 22 - (n % 3 === 0 ? 10 : 0));
+        rk.rect(edge, yy, W - edge, hgt, n % 2 ? rock : mix(rock, shade, 0.45));
+        rk.rect(edge, yy, W - edge, 2, lit);
+        rk.rect(edge + 3, yy + hgt - 3, W - edge - 3, 3, shade);
+        for (var k4 = 0; k4 < 3; k4++) rk.rect(edge + 6 + Math.floor(Rk() * Math.max(1, W - edge - 10)), yy + 3, 2, 4 + Math.floor(Rk() * (hgt - 6)), shade);
+        for (var tuft = edge; tuft < edge + 26; tuft += 3) if (Rk() < (season === "winter" ? 0.8 : 0.45)) rk.rect(tuft, yy - 1 - Math.floor(Rk() * 2), 3, 2, cap);
+        yy += hgt;
+      }
+      // un pin penché au sommet
+      var tx = Math.round(W - G * 0.2), bark = night(at(hex("#3a2a24")), 0.45), leafC = night(at(hex("#24402f")), 0.35);
+      for (var d = 0; d < 34; d++) rk.rect(tx - Math.round(d * 0.5), top - d, 3, 1, bark);
+      [[12, 34], [22, 28], [32, 20]].forEach(function (o) {
+        var cx2 = tx - Math.round(o[0] * 0.5), cy2 = top - o[0];
+        rk.rect(cx2 - (o[1] >> 1), cy2, o[1], 3, leafC); rk.rect(cx2 - (o[1] >> 1) + 4, cy2 - 2, o[1] - 8, 2, leafC);
+        if (season === "winter") rk.rect(cx2 - (o[1] >> 1) + 5, cy2 - 3, o[1] - 12, 1, cap);
+      });
+      rk.flush();
+      var water = mix(pal.water, hex("#9cc4e4"), 0.45 + 0.2 * L), white = mix(water, hex("#ffffff"), 0.6), deep = mix(water, pal.water, 0.45);
+      var tile = document.createElement("canvas"), ts = surface(tile, 32, 64), Rw = rng(57);
+      ts.rect(0, 0, 32, 64, deep);
+      for (var i2 = 0; i2 < 110; i2++) ts.rect(Math.floor(Rw() * 32), Math.floor(Rw() * 64), Rw() < 0.3 ? 2 : 1, 4 + Math.floor(Rw() * 14), Rw() < 0.35 ? white : water);
+      ts.flush();
+      var url = "url(" + tile.toDataURL() + ")";
+      function fall(x, y1, y2, wide) {
+        var el = document.createElement("div");
+        el.className = "sc-fall"; el.setAttribute("aria-hidden", "true");
+        el.style.left = x + "px"; el.style.top = y1 + "px"; el.style.width = wide + "px"; el.style.height = (y2 - y1) + "px";
+        el.style.backgroundImage = url;
+        el.style.setProperty("--size", "64px");
+        root.appendChild(el);
+      }
+      var w1 = Math.max(8, Math.round(G * 0.12)), w2 = Math.max(14, Math.round(G * 0.24)), x1 = Math.round(W - G * 0.42), x2 = Math.round(W - G * 0.72);
+      fall(x1, top, mid, w1);
+      fall(x2, mid, foot, w2);
+      var foam = layer("sc-foam");
+      function splash(cx3, cy3, wide, n3) {
+        for (var f2 = 0; f2 < n3; f2++) {
+          var dx = (Rw() + Rw() - 1) * (wide + 14), dy = Rw() * Rw() * -10 + Rw() * 4;
+          foam.rect(Math.round(cx3 + dx), Math.round(cy3 + dy), Rw() < 0.35 ? 3 : 2, Rw() < 0.2 ? 2 : 1, Rw() < 0.55 ? white : water);
+        }
+      }
+      foam.rect(x1 - 4, top, w1 + 8, 2, white);
+      foam.rect(x2 - 6, mid - 1, x1 - x2 + w1 + 10, 4, water);
+      splash(x1 + w1 / 2, mid, w1, 60);
+      splash(x2 + w2 / 2, foot, w2, 150);
+      foam.flush();
+    }
+
+    // ---- les bambous, à gauche : deux rangs, celui de devant se balance
+    function bamboo() {
+      var RB = rng(67), green = hex("#3f6b45"), snow2 = night(at(hex("#dfe6f0")), 0.35);
+      [{ n: 4, w: 4, tone: night(at(mix(green, pal.sky[2], 0.45)), 0.55), cls: "sc-bamboo" }, { n: 3, w: 8, tone: night(at(mix(green, hex("#7fa65a"), 0.3)), 0.35), cls: "sc-bamboo sc-sway" }].forEach(function (row, depth) {
+        var ly = layer(row.cls), dark = mix(row.tone, [0, 0, 0, 255], 0.35), lit = mix(row.tone, hex("#ffffff"), 0.14);
+        function leaf(x0, y0, dir, slope, len) {
+          for (var d = 0; d < len; d++) {
+            var thick = d < 2 || d > len - 4 ? 1 : d > len * 0.25 && d < len * 0.65 ? 4 : 2;
+            ly.rect(Math.round(x0 + dir * d), Math.round(y0 + d * slope), 1, thick, row.tone);
+          }
+          if (season === "winter" && RB() < 0.5) ly.rect(Math.round(x0 + dir * len * 0.3), Math.round(y0 + len * 0.3 * slope) - 1, Math.round(len * 0.4), 1, snow2);
+        }
+        for (var i3 = 0; i3 < row.n; i3++) {
+          var x0 = Math.round(G * (depth ? [0.08, 0.34, 0.66][i3] : [0.0, 0.2, 0.5, 0.82][i3]) + RB() * 8), top = Math.round(H * (0.04 + RB() * (depth ? 0.34 : 0.2)));
+          var lean = (RB() - 0.35) * G * 0.4, seg = 34 + Math.floor(RB() * 18), at0 = Math.floor(RB() * seg);
+          for (var yy = H; yy >= top; yy--) {
+            var x = Math.round(x0 + lean * Math.pow((H - yy) / H, 2));
+            var joint = (yy + at0) % seg;
+            ly.rect(x, yy, row.w, 1, joint === 0 ? dark : row.tone);
+            if (joint !== 0) { ly.rect(x, yy, row.w >> 2, 1, lit); ly.rect(x + row.w - (row.w >> 2), yy, row.w >> 2, 1, dark); }
+            if (joint === 1) ly.rect(x - 1, yy, row.w + 2, 1, lit);
+            if (joint === 0 && yy < H * 0.85 && RB() < (depth ? 0.8 : 0.6)) {
+              var dir = RB() < 0.72 ? 1 : -1;
+              for (var lf = 0; lf < 3; lf++) leaf(x + (dir > 0 ? row.w : 0), yy + lf * 2 - 2, dir, 0.15 + lf * 0.28 + RB() * 0.2, 18 + Math.floor(RB() * (depth ? 22 : 14)));
+            }
+          }
+          for (var tl = 0; tl < 4; tl++) leaf(Math.round(x0 + lean * Math.pow((H - top) / H, 2)), top + tl, tl % 2 ? -1 : 1, -0.5 + tl * 0.3, 18 + Math.floor(RB() * 14));
+        }
+        ly.flush();
+      });
+    }
+
+    // ---- la branche, en haut à droite, et ses lanternes de papier (décor : elles ne comptent rien)
+    function branch() {
+      var br = layer("sc-branch"), bark = night(at(hex("#3a2a24")), 0.45), RBr = rng(73);
+      var reach = Math.round(G + Math.min(220, W * 0.1)), y0 = Math.round(H * 0.07);
+      var tones = { spring: ["#e7a3b6", "#c97b93", "#f2c4d0"], summer: ["#3f6b45", "#2f5236", "#4f7d4f"], autumn: ["#d0603a", "#a8432c", "#e08a3c"], winter: ["#d8dde6", "#aab1bf"] }[season].map(function (h) { return night(at(hex(h)), 0.5); });
+      function along(q) { return { x: W - reach * q, y: y0 + Math.sin(q * 3.1) * 14 + q * H * 0.05 }; }
+      for (var d = 0; d <= reach; d++) {
+        var p = along(d / reach), th3 = Math.max(2, Math.round(9 - 7 * d / reach));
+        br.rect(Math.round(p.x), Math.round(p.y), 2, th3, bark);
+      }
+      [0.12, 0.3, 0.46, 0.63, 0.8, 0.98].forEach(function (q, n) {
+        var p = along(q), up = n % 2 ? 1 : -1, len = 18 + Math.floor(RBr() * 30);
+        for (var k = 0; k < len; k++) br.rect(Math.round(p.x - k), Math.round(p.y + up * k * 0.55), 2, 2, bark);
+        var tip = { x: p.x - len, y: p.y + up * len * 0.55, c: tones };
+        boughs.push(tip);
+        var n2 = season === "winter" ? 6 : 46;
+        for (var i4 = 0; i4 < n2; i4++) {
+          var a = RBr() * Math.PI * 2, r = Math.sqrt(RBr()) * (14 + 10 * (1 - q));
+          br.rect(Math.round(tip.x + Math.cos(a) * r * 1.4), Math.round(tip.y + Math.sin(a) * r * 0.7), season === "winter" ? 2 : 3, season === "winter" ? 1 : 2, tones[Math.floor(RBr() * tones.length)]);
+        }
+      });
+      br.flush();
+      [[0.16, 46], [0.4, 92], [0.62, 34]].forEach(function (o, n) {
+        var p = along(o[0]), drop = Math.round(o[1] + H * 0.015);
+        var c = document.createElement("canvas"); c.className = "sc-chochin sc-swing"; c.setAttribute("aria-hidden", "true");
+        var cs = surface(c, 40, drop + 36), red = night(at(hex("#c4472f")), 0.2), rib = mix(red, [0, 0, 0, 255], 0.22), capC = mix(bark, [0, 0, 0, 255], 0.3);
+        cs.rect(20, 0, 1, drop, capC);
+        if (L < 0.5) dshadow(cs, { x: 16, y: drop + 5, w: 9, h: 11 }, mix(red, tok("lan"), 0.4), { spread: 12, strength: 0.55, gamma: 1.6, seed: n + 5 });
+        cs.rect(17, drop, 7, 2, capC);
+        [9, 13, 15, 15, 15, 15, 13, 9].forEach(function (ww, row) {
+          var yy = drop + 2 + row * 2;
+          cs.rect(20 - (ww >> 1), yy, ww, 1, red); cs.rect(20 - (ww >> 1), yy + 1, ww, 1, rib);
+          if (L < 0.5 && row > 1 && row < 6) cs.rect(19, yy, 3, 1, mix(red, tok("lan"), 0.65));
+        });
+        cs.rect(17, drop + 18, 7, 2, capC); cs.rect(20, drop + 20, 1, 7, red);
+        cs.flush();
+        c.style.left = Math.round(p.x - 20) + "px"; c.style.top = Math.round(p.y + 4) + "px";
+        c.style.animationDelay = (-n * 1.3) + "s";
+        root.appendChild(c);
+      });
+    }
+
+    // ---- la barque et sa lanterne, qui dérive sur l'étang
+    function boat() {
+      if (W < 760 || lakeMaxY - lakeY < 14) return;
+      var c = document.createElement("canvas"); c.className = "sc-boat"; c.setAttribute("aria-hidden", "true");
+      var bs = surface(c, 34, 24), hull = night(at(hex("#5a3d30")), 0.45), deck = mix(hull, pal.rim, 0.35), man = night(at(hex("#1b2333")), 0.2);
+      bs.rect(2, 14, 30, 2, deck); bs.rect(4, 16, 26, 2, hull); bs.rect(7, 18, 20, 2, hull); bs.px(1, 13, deck); bs.px(32, 13, deck); bs.px(0, 12, deck); bs.px(33, 12, deck);
+      bs.rect(11, 9, 5, 5, man); bs.rect(12, 6, 3, 3, man); bs.rect(9, 5, 9, 1, man); bs.rect(16, 10, 12, 1, hull);
+      bs.rect(25, 5, 1, 9, hull); bs.rect(23, 6, 5, 4, tok("lan"));
+      bs.rect(5, 21, 8, 1, mix(pal.water, hull, 0.5)); bs.rect(19, 22, 9, 1, mix(pal.water, hull, 0.5)); bs.rect(23, 21, 4, 1, mix(pal.water, tok("lan"), 0.5));
+      bs.flush();
+      c.style.top = Math.round(Math.min(lakeMaxY - 20, lakeY + (lakeMaxY - lakeY) * 0.3)) + "px";
+      c.style.setProperty("--from", Math.round(W * 0.2) + "px");
+      c.style.setProperty("--to", Math.round(W * 0.72) + "px");
+      root.appendChild(c);
+    }
 
     // ---- brume : celle du matin (météo), et celle d'un serveur muet, épaisse, qui monte
     function fog(cls, yc, spread, dens, fs) {
@@ -1019,6 +1173,15 @@
     }
     // pétales au printemps, feuilles en automne : ils tombent de l'arbre vers l'eau
     function petal() {
+      var from = boughs.length && Math.random() < 0.6 ? boughs[Math.floor(Math.random() * boughs.length)] : null;
+      if (from) {
+        var pc3 = from.c[Math.floor(Math.random() * from.c.length)];
+        var p3 = sprite("", 3, 2, function (s) { s.rect(0, 0, 2, 1, pc3); s.rect(1, 1, 2, 1, pc3); });
+        var path = [[from.x, from.y]];
+        for (var h = 1; h <= 8; h++) path.push([from.x - h * 22 + (h % 2 ? 16 : -16), from.y + (lakeY - from.y) * h / 8]);
+        move(p3, path, 14000 + Math.random() * 6000);
+        return;
+      }
       if (!tree) return;
       var pc2 = tree.c[Math.floor(Math.random() * tree.c.length)];
       var el = sprite("", 2, 1, function (s) { s.rect(0, 0, 2, 1, pc2); });
@@ -1027,7 +1190,22 @@
       for (var z = 1; z <= 5; z++) frames.push([sx2 + (ex - sx2) * z / 5 + (z % 2 ? 6 : -6), sy2 + (ey - sy2) * z / 5]);
       move(el, frames, 6000 + Math.random() * 4000);
     }
-    var lakeMaxY = Math.min(H - 2, lakeY + visible);
+    // les carpes : deux ou trois, qui traversent l'étang à leur rythme
+    var koiC = [[night(at(hex("#e8823c")), 0.25), night(at(hex("#f1e7da")), 0.25)], [night(at(hex("#f1e7da")), 0.25), night(at(hex("#c4472f")), 0.25)]], koiOut = 0;
+    function koi() {
+      if (lakeMaxY - lakeY < 14) return;
+      var dir = Math.random() < 0.5 ? 1 : -1, t3 = koiC[Math.random() < 0.6 ? 0 : 1];
+      var el = sprite("sc-koi", 9, 5, function (s) {
+        var f = function (x, y, w, c) { s.rect(dir > 0 ? x : 9 - x - w, y, w, 1, c); };
+        f(3, 0, 2, t3[0]); f(2, 1, 6, t3[0]); f(0, 2, 8, t3[0]); f(8, 2, 1, t3[1]); f(2, 3, 6, t3[0]); f(4, 1, 2, t3[1]); f(5, 3, 2, t3[1]); f(0, 1, 1, t3[0]); f(0, 3, 1, t3[0]);
+      });
+      var yk = lakeY + 6 + Math.random() * Math.max(2, lakeMaxY - lakeY - 12), xa = W * (dir > 0 ? 0.24 : 0.76), span = W * (0.1 + Math.random() * 0.24) * dir;
+      var frames = [[xa, yk]];
+      for (var z = 1; z <= 6; z++) frames.push([xa + span * z / 6, yk + (z % 2 ? 3 : -3)]);
+      koiOut++;
+      move(el, frames, Math.abs(span) / 18 * 1000, function () { koiOut--; el.remove(); ripple(Math.round(xa + span) + 4, Math.round(yk) + 2); });
+    }
+    koi();
     function randomRipple() {
       for (var tries = 0; tries < 6; tries++) {
         var rx2 = Math.round(W * (0.2 + Math.random() * 0.6)), ry2 = Math.round(lakeY + 3 + Math.random() * Math.max(2, lakeMaxY - lakeY - 4));
@@ -1044,7 +1222,8 @@
         if (!wet && L < 0.2 && r > 0.975) flock(true);
         if (frogs.length && Math.random() < 0.12) jump();
         if (Math.random() < (weather === "rain" ? 0.9 : 0.2)) randomRipple();
-        if ((season === "spring" || season === "autumn") && !wet && Math.random() < 0.35) petal();
+        if (season !== "winter" && !wet && Math.random() < (season === "summer" ? 0.12 : 0.35)) petal();
+        if (!wet && koiOut < 3 && Math.random() < 0.18) koi();
       }
       setTimeout(life, weather === "rain" ? 500 : 1500);
     })();

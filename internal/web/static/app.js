@@ -41,23 +41,17 @@
     var el = $("#scene");
     if (el && root.getAttribute("data-sober") === "1") { el.textContent = ""; sceneKey = ""; return; }
     if (!el || !window.Atlas || !sceneState || root.getAttribute("data-theme") === "light") return;
-    // Le pré occupe tout l'écran, fixe derrière le contenu, qui défile devant. Les crêtes (et
-    // leurs lanternes) tiennent dans la marge laissée sous le titre-réponse, là où rien ne les
-    // cache ; le pré descend ensuite jusqu'en bas de la fenêtre. Sur le pré en plein écran,
-    // les crêtes par défaut.
-    var hero = $(".hero"), ridges = null, H = el.clientHeight || window.innerHeight;
-    if (hero && !doc.body.classList.contains("pre-page")) {
-      var hb = Math.round(hero.getBoundingClientRect().bottom + window.scrollY), band = parseFloat(getComputedStyle(hero).marginBottom) || 120;
-      if (hb + band < H) ridges = [[(hb + band * 0.32) / H, (band * 0.11) / H, 0.011], [(hb + band * 0.6) / H, (band * 0.09) / H, 0.017], [(hb + band * 0.86) / H, (band * 0.07) / H, 0.026]];
-    }
+    // Le pré occupe tout l'écran, fixe derrière le contenu, qui défile devant ; ce qui l'encadre
+    // (bambous, branche, cascade) se loge dans la marge laissée de part et d'autre.
+    var H = el.clientHeight || window.innerHeight, main = $("main"), gutter = main ? Math.round(parseFloat(getComputedStyle(main).paddingLeft)) || 0 : 0;
     var lit = (sceneState.urgent || 0) + (sceneState.breach || 0); // une intrusion grave allume aussi sa lanterne
-    var key = JSON.stringify([lit, sceneState.running, sceneState.fog, el.clientWidth, H, ridges ? ridges[0][0] : 0]);
+    var key = JSON.stringify([lit, sceneState.running, sceneState.fog, el.clientWidth, H, gutter]);
     var h = halfHour();
     if (!force && key === sceneKey && h === sceneHour && el.childElementCount) return;
     var lastFix = sceneState.last_fix || "", seen = store("argonis-lastfix") || "";
     var star = lastFix && seen && lastFix > seen;
     if (lastFix && lastFix !== seen) store("argonis-lastfix", lastFix);
-    window.Atlas.scene(el, { urgent: lit, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, ridges: ridges });
+    window.Atlas.scene(el, { urgent: lit, running: sceneState.running, fog: sceneState.fog, star: star, starSeed: lastFix.length, hour: -1, gutter: gutter });
     sceneKey = key; sceneHour = h;
   }
   function sayScene(s) {

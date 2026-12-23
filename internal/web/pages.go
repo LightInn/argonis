@@ -31,6 +31,11 @@ type overviewData struct {
 	// Machines qui ont un signal d'intrusion critique ou haut, ouvert ou en cours : plus
 	// urgent qu'une faille, dit en tête de page.
 	Intrusions []intrusionAlert
+	// Mine, Muted : les lignes de la page Failles (vues « Me concernent » et « Bruit »), pour
+	// que les chiffres de l'Aperçu soient ceux qu'on trouve en cliquant.
+	Mine, Muted int
+	// Signals : leurs signaux ouverts, toutes machines.
+	Signals int
 	// IntrusionSum : les mêmes en une ligne quand plusieurs machines en ont (overview_alerts.go).
 	IntrusionSum intrusionSum
 	// Breach : le signal d'intrusion critique ou haut encore ouvert le plus grave. Il prend le
@@ -44,8 +49,10 @@ type overviewData struct {
 
 	Plan  store.ActionPlan
 	Ready []store.Action // PR prêtes à fusionner (ouvertes, CI vert, sans conflit) : un clic, avant le reste
-	Now1  []actionRow    // à faire maintenant (urgents), trois lignes au plus
-	Map   string         // scène des metasquares (JSON)
+	// ReadyRows : les mêmes, en tête du tableau « À traiter ».
+	ReadyRows []actionRow
+	Now1      []actionRow // à faire maintenant (urgents), trois lignes au plus
+	Map       string      // scène des metasquares (JSON)
 
 	Patches []store.PatchEvent // correctifs devenus disponibles ces 7 derniers jours
 
@@ -104,6 +111,12 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.sortActions()
+	facets, err := s.facetsOf(ctx, "", time.Now())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.Mine, d.Muted = facets.counts[presetMine], facets.counts[presetNoise]
 	if err := s.overviewScenes(r, &d); err != nil {
 		s.fail(w, err)
 		return
@@ -143,6 +156,9 @@ func (s *Server) overviewHead(r *http.Request) (overviewData, error) {
 		return d, err
 	}
 	d.IntrusionSum = sumIntrusions(d.Intrusions)
+	for _, a := range d.Intrusions {
+		d.Signals += a.Active
+	}
 	if d.Onboarding, err = s.onboarding(r); err != nil {
 		return d, err
 	}
@@ -213,6 +229,11 @@ func (d *overviewData) sortActions() {
 	lazyRows(d.Now1, url.Values{paramPage: {pageApercu}, paramPart: {partNow}})
 	lazyRows(d.Upkeep, url.Values{paramPage: {pageApercu}, paramPart: {partUpkeep}})
 	lazyRows(d.Next, url.Values{paramPage: {pageApercu}, paramPart: {partLater}})
+	d.ReadyRows = actionRows(d.Ready)
+	setPart(partLabelReady, d.ReadyRows, nil)
+	setPart(partLabelUrgent, d.Now1, nil)
+	setPart(partLabelLater, d.Next, d.NextKinds)
+	setPart(partLabelUpkeep, d.Upkeep, d.UpkeepKinds)
 }
 
 // overviewRows range le plan de l'aperçu : prêtes à fusionner, urgentes, entretien, les autres.

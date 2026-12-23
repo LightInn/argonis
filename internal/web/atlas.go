@@ -495,20 +495,29 @@ func (d *correctifsData) arrange() {
 // label écrit sur chaque ligne du tableau la partie du plan d'où elle vient.
 func (d *correctifsData) label() {
 	d.ReadyRows = actionRows(d.Ready)
-	part := func(label string, rows []actionRow, kinds []kindGroup) {
-		for i := range rows {
-			rows[i].Part = label
-		}
-		for i := range kinds {
-			kinds[i].Part = label
-		}
+	setPart(partLabelReady, d.ReadyRows, nil)
+	setPart(partLabelUrgent, d.Now, nil)
+	setPart(partLabelLater, d.Later, d.LaterKinds)
+	setPart("À préparer", d.Prepare, d.PrepareKinds)
+	setPart(partLabelUpkeep, d.Upkeep, d.UpkeepKinds)
+	setPart("Décidé", d.Decided, nil)
+}
+
+// Les parties d'un tableau de gestes (colonne « Partie »), sur l'Aperçu et sur À faire.
+const (
+	partLabelReady  = "PR prête"
+	partLabelUrgent = "Urgent"
+	partLabelLater  = "Ensuite"
+	partLabelUpkeep = "Entretien"
+)
+
+func setPart(label string, rows []actionRow, kinds []kindGroup) {
+	for i := range rows {
+		rows[i].Part = label
 	}
-	part("PR prête", d.ReadyRows, nil)
-	part("Urgent", d.Now, nil)
-	part("Ensuite", d.Later, d.LaterKinds)
-	part("À préparer", d.Prepare, d.PrepareKinds)
-	part("Entretien", d.Upkeep, d.UpkeepKinds)
-	part("Décidé", d.Decided, nil)
+	for i := range kinds {
+		kinds[i].Part = label
+	}
 }
 
 // sort range toutes les lignes à faire en un seul ordre : les parties s'y mêlent, la colonne

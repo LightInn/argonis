@@ -222,7 +222,7 @@ func TestRealPlanFolds(t *testing.T) {
 	ov.Tab, ov.Overview = "overview", store.Overview{Targets: []store.TargetSummary{{ID: "x"}}}
 	rec := httptest.NewRecorder()
 	srv.render(rec, "index", "layout", ov)
-	if i, j := strings.Index(rec.Body.String(), ">Entretien <"), strings.Index(rec.Body.String(), ">Ensuite <"); rec.Code != http.StatusOK || i < 0 || j < 0 || i < j {
+	if i, j := strings.Index(rec.Body.String(), `"c-partie">Entretien<`), strings.Index(rec.Body.String(), `"c-partie">Ensuite<`); rec.Code != http.StatusOK || i < 0 || j < 0 || i < j {
 		t.Errorf("aperçu %d : l'entretien passe avant Ensuite", rec.Code)
 	}
 }

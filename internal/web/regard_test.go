@@ -4,6 +4,7 @@ import (
 	"context"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -190,5 +191,30 @@ func TestCorrectifsViews(t *testing.T) {
 	}
 	if _, detail, _ := get(t, h, "GET", html.UnescapeString(lazy[1]), map[string]string{"HX-Request": "true"}); strings.Contains(detail, "a changé depuis") {
 		t.Errorf("détail d'une ligne filtrée perdu : %s", lazy[1])
+	}
+}
+
+// Projets : la vue par groupe par défaut ; une vue, un filtre ou un tri montrent les cibles à
+// plat, chacune menant à sa fiche.
+func TestProjetsFlat(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, groups, _ := get(t, h, "GET", "/projets", nil)
+	if strings.Contains(groups, `class="tg-row"`) || !strings.Contains(groups, `class="dg-tabs"`) {
+		t.Errorf("vue par défaut : les groupes et les onglets attendus")
+	}
+	_, flat, _ := get(t, h, "GET", "/projets?vue=cibles", nil)
+	n := strings.Count(flat, `class="tg-row"`)
+	if n == 0 || !strings.Contains(flat, `Toutes les cibles <span class="n">`+strconv.Itoa(n)+`</span>`) {
+		t.Errorf("%d lignes, l'onglet en annonce un autre nombre :\n%s", n, flat)
+	}
+	for _, query := range []string{"q=introuvable-xyz", "f=cible:contient:introuvable-xyz"} {
+		_, none, _ := get(t, h, "GET", "/projets?"+query, nil)
+		if strings.Contains(none, `class="tg-row"`) || !strings.Contains(none, "Aucune cible ne correspond.") {
+			t.Errorf("%s : aucune ligne attendue", query)
+		}
 	}
 }

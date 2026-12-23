@@ -302,6 +302,10 @@ type projetsData struct {
 	JoinHint  string
 	// Suggested : rangements proposés, à accepter d'un clic (hors d'un dossier).
 	Suggested []store.RuleSuggestion
+	// Flat : toutes les cibles en tableau (Rows) au lieu des groupes, avec sa barre (List).
+	Flat bool
+	Rows []*targetRow
+	List gridView
 }
 
 // projectGroup : un groupe de la page Projets, avec ce qu'il y a à y faire.
@@ -316,6 +320,7 @@ type projectGroup struct {
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r, targetParams, targetSchema(nil).Parse)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -341,6 +346,7 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.showPlacement()
+	d.targetList(listQuery(r.Context(), r.URL.Query(), targetParams))
 	d.fold()
 	if err := d.fleet(r.Context(), s.Store); err != nil {
 		s.fail(w, err)

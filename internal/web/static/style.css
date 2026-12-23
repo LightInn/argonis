@@ -1140,3 +1140,30 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
   .fab > summary { width: 44px; height: 44px; }
   .fab-menu { bottom: 56px; }
 }
+
+/* ---- Tableau des cibles (Projets à plat). */
+.tgrid { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }
+.tg-head, .tg-row { display: flex; gap: 16px; align-items: center; padding: 0 20px; }
+.tg-head { height: 40px; font: 400 11px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); border-bottom: 1px solid var(--line); }
+.tg-head a { color: inherit; text-decoration: none; white-space: nowrap; }
+.tg-head a:hover, .tg-head a.on { color: var(--tx); }
+.tg-head a.on span { color: var(--blue); }
+.tg-row { min-height: 52px; padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--tx); text-decoration: none; font-size: 13px; }
+.tg-row:last-child { border-bottom: 0; }
+.tg-row:hover { background: var(--hover); }
+.tgrid .c-cible { flex: 1.6 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+.tgrid .c-cible small { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); font: 400 11px/16px var(--mono); }
+.tgrid .c-cible b { font-weight: 500; }
+.tgrid .c-projet, .tgrid .c-machine { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
+.tgrid .c-gestes, .tgrid .c-failles, .tgrid .c-critiques, .tgrid .c-expo { flex: 0 0 96px; }
+.tgrid i { font-style: normal; color: var(--t3); }
+.tgrid em { font-style: normal; display: none; }
+.hide-projet .tgrid .c-projet, .hide-machine .tgrid .c-machine, .hide-gestes .tgrid .c-gestes, .hide-failles .tgrid .c-failles, .hide-critiques .tgrid .c-critiques, .hide-expo .tgrid .c-expo { display: none; }
+@media (max-width: 980px) {
+  .tg-head { display: none; }
+  .tg-row { flex-wrap: wrap; gap: 2px 12px; padding: 10px 16px; }
+  .tgrid .c-cible { flex-basis: 100%; }
+  .tgrid .c-projet, .tgrid .c-machine, .tgrid .c-gestes, .tgrid .c-failles, .tgrid .c-critiques, .tgrid .c-expo { flex: 0 1 auto; }
+  .tgrid i, .tg-row > span:has(> i:only-child) { display: none; }
+  .tgrid em { display: inline; }
+}

@@ -49,10 +49,11 @@ func (m *intrusionMachine) tile() machineTile {
 	switch {
 	case m.Active > 0:
 		t.State, t.Label = "crit", count(m.Active, "signal", "signaux")
-	case m.pending():
-		t.State, t.Label = "blue", "à valider"
+	// Un contrôle qui a échoué passe avant une référence à valider : la tuile ne doit pas le taire.
 	case m.Unverified:
 		t.State, t.Label = "moy", "non vérifiée"
+	case m.pending():
+		t.State, t.Label = "blue", "à valider"
 	case m.Clean:
 		t.State, t.Label = "basse", "saine"
 	}

@@ -83,7 +83,7 @@ func allows(k Kind, op string) bool {
 	case Enum:
 		return op == Is || op == Not
 	case Text:
-		return op == Has
+		return op == Has || op == Not
 	case Number:
 		return op == Min || op == Max
 	}
@@ -107,16 +107,19 @@ func (s Schema[T]) Parse(q url.Values) []Rule {
 		}
 		out = append(out, r)
 	}
-	added := q.Get(paramAdd)
+	added, sense := q.Get(paramAdd), q.Get(paramOp)
+	edited, _ := s.Field(added)
 	for _, p := range q[ParamFilter] {
 		field, rest, _ := strings.Cut(p, ":")
 		op, value, _ := strings.Cut(rest, ":")
-		if field != added || len(q[paramValue]) == 0 {
+		// Le formulaire remplace tout un champ à choix ; pour un texte ou un nombre, le seul
+		// opérateur envoyé, ce qui laisse composer « au moins » et « au plus ».
+		if field != added || len(q[paramValue]) == 0 || (edited.Kind != Enum && op != sense) {
 			add(Rule{field, op, value})
 		}
 	}
 	for _, v := range q[paramValue] {
-		add(Rule{added, q.Get(paramOp), v})
+		add(Rule{added, sense, v})
 	}
 	return out
 }
@@ -146,14 +149,7 @@ func (s Schema[T]) Matcher(rules []Rule) func(T) bool {
 			i = len(cs)
 			cs = append(cs, clause[T]{field: f, op: r.Op})
 		}
-		v := r.Value
-		switch r.Op {
-		case Has:
-			v = strings.ToLower(v)
-		case Min, Max:
-			cs[i].bound, _ = strconv.ParseFloat(number(v), 64)
-		}
-		cs[i].values = append(cs[i].values, v)
+		cs[i].add(r.Value)
 	}
 	if len(cs) == 0 {
 		return nil
@@ -168,15 +164,34 @@ func (s Schema[T]) Matcher(rules []Rule) func(T) bool {
 	}
 }
 
+// add ajoute une valeur à la clause, préparée pour la comparaison.
+func (c *clause[T]) add(v string) {
+	switch {
+	case c.op == Has || (c.op == Not && c.field.Kind == Text):
+		v = strings.ToLower(v) // comparé sans la casse
+	case c.op == Min || c.op == Max:
+		c.bound, _ = strconv.ParseFloat(number(v), 64)
+	}
+	c.values = append(c.values, v)
+}
+
+// contains : le texte de la ligne contient l'une des valeurs (déjà en minuscules).
+func (c *clause[T]) contains(row T) bool {
+	s := strings.ToLower(c.field.Text(row))
+	return slices.ContainsFunc(c.values, func(v string) bool { return strings.Contains(s, v) })
+}
+
 func (c *clause[T]) match(row T) bool {
 	switch c.op {
 	case Is:
 		return slices.Contains(c.values, c.field.Text(row))
 	case Not:
+		if c.field.Kind == Text {
+			return !c.contains(row)
+		}
 		return !slices.Contains(c.values, c.field.Text(row))
 	case Has:
-		s := strings.ToLower(c.field.Text(row))
-		return slices.ContainsFunc(c.values, func(v string) bool { return strings.Contains(s, v) })
+		return c.contains(row)
 	case Min:
 		return c.field.Num(row) >= c.bound
 	case Max:

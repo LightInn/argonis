@@ -94,7 +94,7 @@ func targetSchema(rows []*targetRow) grid.Schema[*targetRow] {
 	num := func(of func(*targetRow) int) func(*targetRow) float64 {
 		return func(t *targetRow) float64 { return float64(of(t)) }
 	}
-	bools := []grid.Choice{{Value: yes, Label: "Oui"}, {Value: no, Label: "Non"}}
+	bools := []grid.Choice{{Value: yes, Label: labelYes}, {Value: no, Label: labelNo}}
 	return grid.Schema[*targetRow]{
 		{Key: colTarget, Label: labelTarget, Kind: grid.Text, Text: func(t *targetRow) string { return t.Name }},
 		{Key: fieldProject, Label: labelProject, Kind: grid.Enum, Choices: distinct(project), Text: project},
@@ -128,9 +128,12 @@ func (d *projetsData) targetList(q url.Values) {
 	st := grid.State{Path: path, Query: q}
 	presets := targetPresets(rows, len(d.Groups))
 	chips := schema.Chips(st, rules)
+	tabs := st.Tabs(presets)
+	// « Par groupe » n'est pas une liste à plat : la recherche, les filtres et le tri l'en sortiraient.
+	tabs[0].Href = st.Href(nil, "q", grid.ParamFilter, grid.ParamSort, paramView)
 	d.List = gridView{Bar: grid.Bar{
 		Path:  path,
-		Tabs:  st.Tabs(presets),
+		Tabs:  tabs,
 		Chips: chips,
 		Menus: schema.Menus(st, rules),
 		Query: query,

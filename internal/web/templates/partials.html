@@ -96,7 +96,7 @@
 {{if .List.Heads}}{{template "listhead" .List}}{{else}}<div class="frow-head" aria-hidden="true"><span class="c-faille">Faille</span><span class="c-paquet">Paquet</span><span class="c-ou">Où</span><span class="c-gravite">Gravité</span><span class="c-priorite">Priorité</span><span class="c-correctif">Correctif</span><span class="c-vue">Vue</span></div>{{end}}
 {{template "findingrows" .}}
 </div>
-{{else}}<div class="dg-empty"><p class="empty">Aucune faille ne correspond.</p>{{with .List.Bar.Clear}}<p><a class="btn secondary" href="{{.}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-swap="outerHTML">Effacer les filtres</a></p>{{end}}</div>{{end}}
+{{else}}<div class="dg-empty"><p class="empty">Aucune faille ne correspond.</p>{{with .List.Bar.Clear}}<p><a class="btn secondary" href="{{.}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#hero-title,#export-menu" hx-swap="outerHTML">Effacer les filtres</a></p>{{end}}</div>{{end}}
 </div>{{end}}
 
 {{/* familyrow : plusieurs failles du même paquet, à la même version, repliées en une ligne
@@ -153,7 +153,7 @@
   </div>
 </details>
 {{end}}{{end}}
-{{if .Rows.More}}<div class="more"><button class="btn secondary" hx-get="{{.Rows.More}}" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
+{{if .Rows.More}}<div class="more"><button class="btn secondary" hx-get="{{.Rows.More}}" hx-trigger="click, intersect once" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
 
 {{define "why"}}<details class="why"><summary><span class="relv relv-{{.Relevance}}">{{relevanceLabel .Relevance}}</span></summary>
   <ul class="reasons small">{{range .Reasons}}<li><span class="basis basis-{{.Basis}}">{{basisLabel .Basis}}</span> {{.Text}}</li>{{end}}</ul></details>{{end}}

@@ -48,6 +48,9 @@ const (
 const (
 	yes = "oui"
 	no  = "non"
+	// labelYes, labelNo : les mêmes, tels qu'on les lit.
+	labelYes = "Oui"
+	labelNo  = "Non"
 )
 
 // Les champs de la liste des constats (paramètres f et tri de l'adresse).
@@ -129,7 +132,7 @@ func findingSchema(facets *findingFacets, now time.Time) grid.Schema[*store.Find
 
 // flawFields : ce qui tient à la faille elle-même.
 func flawFields() grid.Schema[*store.Finding] {
-	yesNoChoices := fixedChoices(yes, "Oui", no, "Non")
+	yesNoChoices := fixedChoices(yes, labelYes, no, labelNo)
 	impacts := make([]grid.Choice, len(impact.All))
 	for i, t := range impact.All {
 		impacts[i] = grid.Choice{Value: t.Code, Label: t.Label}
@@ -331,6 +334,9 @@ var findingColumns = []grid.Column{
 // findingParams : les paramètres que la liste des constats recopie dans ses liens.
 var findingParams = []string{"q", paramSeverity, "priority", paramKEV, paramDays, paramFixable, "dismissed", paramRelevance, "fold", grid.ParamFilter, grid.ParamSort}
 
+// failleParams : la page Failles garde en plus la cible d'une adresse ancienne.
+var failleParams = append(slices.Clone(findingParams), paramTarget)
+
 // listQuery : de l'adresse, les seuls paramètres de la liste, plus le dossier et l'étiquette
 // que le serveur applique. Rien d'autre n'est recopié dans la page : une adresse forgée n'y
 // écrit pas, et une session limitée à un dossier n'y lit pas le nom d'un autre.
@@ -356,31 +362,59 @@ func findingView(path string, q url.Values, f store.FindingFilter, facets *findi
 	for i, p := range findingPresets {
 		presets[i] = grid.Preset{Label: p.label, Set: p.set, Count: facets.counts[i]}
 	}
-	chips := schema.Chips(st, rules)
-	// Les filtres que les presets ne disent pas, venus d'une adresse ancienne ou d'un lien
-	legacy := func(param, field, value string, shown bool) {
-		if shown {
-			chips = append(chips, grid.Chip{Field: field, Op: grid.Is, Value: value, Remove: st.Href(nil, param)})
-		}
+	tabs := st.Tabs(presets)
+	var lit url.Values // les paramètres que l'onglet allumé dit déjà
+	if i := slices.IndexFunc(tabs, func(t grid.Tab) bool { return t.On }); i >= 0 {
+		lit = findingPresets[i].set
 	}
-	legacy(paramSeverity, "Gravité", severityName(f.Severity), f.Severity != "")
-	legacy("priority", "Priorité", f.Priority+" et plus", f.Priority != "" && f.Priority != store.PriorityUrgent)
-	legacy(paramRelevance, "Pertinence", relevance.Label(f.Relevance), f.Relevance == relevance.Unlikely || f.Relevance == relevance.Unused)
+	extra, shown := addressChips(st, f, lit, now)
+	chips := append(schema.Chips(st, rules), extra...)
 	bar := grid.Bar{
 		Path:  path,
-		Tabs:  st.Tabs(presets),
+		Tabs:  tabs,
 		Chips: chips,
 		Menus: schema.Menus(st, rules),
 		Query: f.Query,
 		Keep:  st.Hidden("q"),
 	}
 	if len(chips) > 0 || f.Query != "" {
-		drop := []string{"q", grid.ParamFilter, paramSeverity}
-		bar.Clear = st.Href(nil, drop...)
+		bar.Clear = st.Href(nil, append(shown, "q", grid.ParamFilter)...)
 	}
 	v := gridView{Bar: bar, Heads: schema.Heads(st, schema.ParseSort(q), findingColumns)}
 	v.severities(st, rules, sev)
 	return v
+}
+
+// addressChips : les restrictions portées par l'adresse hors des règles f (liens des alertes,
+// favoris d'avant) et que l'onglet allumé ne dit pas. Aucune ne doit agir sans se voir. Rend
+// aussi les paramètres montrés, que « Effacer » retire.
+func addressChips(st grid.State, f store.FindingFilter, lit url.Values, now time.Time) (chips []grid.Chip, shown []string) {
+	chip := func(set bool, param, field, op, value string) {
+		if set && st.Query.Has(param) && !lit.Has(param) {
+			chips = append(chips, grid.Chip{Field: field, Op: op, Value: value, Remove: st.Href(nil, param)})
+			shown = append(shown, param)
+		}
+	}
+	chip(f.TargetID != "", paramTarget, labelTarget, grid.Is, f.TargetID)
+	chip(f.Severity != "", paramSeverity, "Gravité", grid.Is, severityName(f.Severity))
+	chip(f.Priority != "", "priority", "Priorité", grid.Is, f.Priority+" et plus")
+	chip(f.KEVOnly, paramKEV, "Exploitée", grid.Is, labelYes)
+	chip(!f.Since.IsZero(), paramDays, "Apparues", "depuis", count(int(now.Sub(f.Since).Hours()/24+0.5), "jour", "jours"))
+	chip(f.FixableOnly || f.WaitingOnly, paramFixable, "Correctif publié", grid.Is, frenchBool(f.FixableOnly))
+	chip(f.Dismissed, "dismissed", "Écartées", grid.Is, labelYes)
+	other := map[string]string{paramNoise: "bruit", periodAll: "tout"}[f.Relevance]
+	if f.Relevance == relevance.Unlikely || f.Relevance == relevance.Unused {
+		other = relevance.Label(f.Relevance)
+	}
+	chip(other != "", paramRelevance, "Pertinence", grid.Is, other)
+	return chips, shown
+}
+
+func frenchBool(b bool) string {
+	if b {
+		return labelYes
+	}
+	return labelNo
 }
 
 func severityName(s string) string {

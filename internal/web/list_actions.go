@@ -86,7 +86,7 @@ func actionSchema(kinds []kindCount) grid.Schema[*store.Action] {
 	for i, k := range kinds {
 		genres[i] = grid.Choice{Value: k.Kind, Label: k.Label}
 	}
-	bools := []grid.Choice{{Value: yes, Label: "Oui"}, {Value: no, Label: "Non"}}
+	bools := []grid.Choice{{Value: yes, Label: labelYes}, {Value: no, Label: labelNo}}
 	return grid.Schema[*store.Action]{
 		{Key: fieldKind, Label: labelKind, Kind: grid.Enum, Choices: genres, Text: func(a *store.Action) string { return a.Kind }},
 		{Key: "urgent", Label: "Urgent", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Urgent) }},

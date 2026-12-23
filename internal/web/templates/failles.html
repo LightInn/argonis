@@ -10,7 +10,6 @@
 </header>
 
 {{if .Overview.Targets}}
-{{if not .Filter.Since.IsZero}}<p class="notice">Apparues depuis {{sinceDays .Filter.Since}} jour(s). <a href="/failles">Retirer ce filtre</a></p>{{end}}
 <section id="findings-sec">
 <div id="grid">
 <h2 class="sr-only" id="findings">La liste</h2>
@@ -21,7 +20,7 @@
 {{if not (isNoiseView .Filter.Relevance)}}{{if or .Noise .Dismissed}}<p class="muted small list-foot">{{if .Noise}}<a href="/failles?relevance=noise#findings">{{.Noise}} {{plural .Noise "masquée" "masquées"}} comme bruit</a>{{end}}{{if and .Noise .Dismissed}} · {{end}}{{if .Dismissed}}<a href="/failles?dismissed=1#findings">{{.Dismissed}} {{plural .Dismissed "écartée" "écartées"}} par vous</a>{{end}}</p>{{end}}{{end}}
 <details class="fab">
   <summary aria-label="Actions sur cette liste" title="Actions sur cette liste"><i aria-hidden="true"></i></summary>
-  <div class="fab-menu">
+  <div class="fab-menu" id="export-menu">
     <button type="button" hx-post="/scan" hx-swap="none" data-scan>Analyser maintenant</button>
     <a href="{{exportURL .Folder .Label .Filter "csv" "" .Rules}}" download>Exporter en CSV</a>
     <a href="{{exportURL .Folder .Label .Filter "csv" ";" .Rules}}" download>CSV pour Excel</a>

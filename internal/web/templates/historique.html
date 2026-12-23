@@ -1,7 +1,7 @@
 {{define "title"}}Historique{{end}}
 {{define "content"}}
 {{$w := .Stats.Week}}{{$net := sub $w.Resolved $w.New}}
-<header class="hero">
+<header class="hero" id="history-hero">
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Historique</span></p>
   {{if .Stats.Since.IsZero}}<h1>Le suivi commence bientôt</h1>
   <p class="hero-sub">Argonis retiendra les failles présentes à la prochaine analyse complète, puis notera celles qui partent et celles qui arrivent.</p>
@@ -11,7 +11,7 @@
 
 
 {{if not .Stats.Since.IsZero}}
-<div class="board history-board">
+<div class="board history-board" id="history-board">
 <section class="card span-4" aria-labelledby="wk-t">
   <header class="card-head"><h2 id="wk-t">Cette semaine</h2></header>
   <dl class="week">
@@ -33,7 +33,7 @@
   {{if .Delays}}<p class="foot-note">Délai médian de correction : {{range $i, $x := .Delays}}{{if $i}} · {{end}}<span class="sev {{sevClass .Severity}}">{{sevLabel .Severity}}</span> {{days .Median}}{{end}}.</p>{{end}}
 </section>
 </div>
-<section class="card frieze deco" aria-labelledby="fr-t">
+<section class="card frieze deco" id="history-frieze" aria-labelledby="fr-t">
   <header class="card-head"><h2 id="fr-t">30 jours</h2><span class="cap">un jour : son journal</span></header>
   <canvas class="meta-frieze" data-meta="{{.Frieze}}" role="img" aria-label="Les 30 derniers jours : failles traitées vers le haut, nouvelles vers le bas. Cliquez un jour pour son journal."></canvas>
   <p class="legend"><i class="sw sw-res"></i>traitées <i class="sw s4"></i><i class="sw s3"></i><i class="sw s2"></i>nouvelles, à la couleur de la plus grave</p>
@@ -42,7 +42,7 @@
 <section id="journal">
 <h2 class="section">Journal <span class="cap" id="history-export">exporter en <a href="{{.Export "csv" ""}}" download>CSV</a>, <a href="{{.Export "csv" ";"}}" download>CSV pour Excel</a> ou <a href="{{.Export "json" ""}}" download>JSON</a></span></h2>
 <div id="grid">
-<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#history-export" hx-indicator="#grid" hx-swap="outerHTML show:none">
+<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#history-export,#history-hero,#history-board,#history-frieze" hx-indicator="#grid" hx-swap="outerHTML show:none">
   <nav class="dg-tabs" aria-label="Genre">
     <a href="{{.With "kind" ""}}"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tout</a>
     <a href="{{.With "kind" "resolved"}}"{{if eq .Kind "resolved"}} class="on" aria-current="true"{{end}}>Traitées</a>
@@ -55,8 +55,8 @@
       {{range .Bar.Search}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
       {{template "icon" "search"}}<input id="q" type="search" name="q" value="{{.Query}}" placeholder="CVE, paquet, cible, projet…" aria-label="Chercher dans le journal" autocomplete="off" spellcheck="false">
     </form>
-    {{range .Bar.Chips}}<span class="dg-chip"><span>{{.Field}}</span><span class="op">{{.Op}}</span><b>{{.Value}}</b><a href="{{.Remove}}" aria-label="Retirer le filtre {{.Field}}" title="Retirer">×</a></span>{{end}}
-    <details class="dg-pop dg-add"><summary>+ Filtre</summary><div class="dg-panel">
+    {{range .Bar.Chips}}<span class="dg-chip"><span>{{.Field}}</span><span class="op">{{.Op}}</span><b>{{.Value}}</b><a href="{{.Remove}}" data-chip-x aria-label="Retirer le filtre {{.Field}}" title="Retirer">×</a></span>{{end}}
+    <details class="dg-pop dg-add{{if .Bar.Chips}} dg-add-short{{end}}"><summary aria-label="Ajouter un filtre" title="Ajouter un filtre ( f )"><i aria-hidden="true"></i><span>Filtre</span></summary><div class="dg-panel">
       <form class="dg-form" action="/historique#journal" method="get">
         {{range .Bar.Form}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}{{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{end}}
         <select name="severity" aria-label="Sévérité"><option value="">Toutes sévérités</option>{{$cur := .Severity}}{{range severities}}<option value="{{lower .}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}</select>

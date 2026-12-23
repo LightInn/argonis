@@ -47,9 +47,13 @@ func TestApply(t *testing.T) {
 		"f=gravite:est:critique&f=gravite:est:haute": "OpenSSL,curl,zlib",
 		"f=gravite:sauf:haute":                       "OpenSSL,libopenssl",
 		"f=paquet:contient:openssl":                  "OpenSSL,libopenssl",
-		"f=score:min:7,5&tri=-score":                 "OpenSSL,zlib,curl",
-		"f=score:min:7&f=score:max:8":                "curl,zlib",
-		"tri=paquet":                                 "OpenSSL,curl,libopenssl,zlib",
+		"f=paquet:sauf:OPENSSL":                      "curl,zlib",
+		// Ajouter l'autre borne, ou l'autre sens, compose au lieu de remplacer
+		"f=score:min:7&ajout=score&op=max&v=8":             "curl,zlib",
+		"f=paquet:contient:ssl&ajout=paquet&op=sauf&v=lib": "OpenSSL",
+		"f=score:min:7,5&tri=-score":                       "OpenSSL,zlib,curl",
+		"f=score:min:7&f=score:max:8":                      "curl,zlib",
+		"tri=paquet":                                       "OpenSSL,curl,libopenssl,zlib",
 		// Ce qui n'est pas compris est ignoré, jamais fatal
 		"f=inconnu:est:x&f=score:min:abc&f=paquet:est:curl&f=gravite&tri=inconnu": "OpenSSL,curl,libopenssl,zlib",
 		// Le formulaire « + Filtre » remplace les règles de son champ et garde les autres
@@ -132,5 +136,38 @@ func TestHeadsCycle(t *testing.T) {
 	}
 	if !slices.Contains(menus[0].Keep, Hidden{ParamFilter, "score:max:5"}) || !slices.Contains(menus[0].Keep, Hidden{"kev", "1"}) {
 		t.Errorf("à conserver : %+v", menus[0].Keep)
+	}
+}
+
+// Une puce porte l'éditeur de son champ, avec ce qui est déjà choisi et les autres règles.
+func TestChipEditor(t *testing.T) {
+	q, _ := url.ParseQuery("f=paquet:sauf:ssl&f=gravite:est:haute&q=x")
+	chips := schema.Chips(State{"/failles", q}, schema.Parse(q))
+	if len(chips) != 2 || chips[0].Edit == nil || chips[1].Edit == nil {
+		t.Fatalf("puces : %+v", chips)
+	}
+	i := slices.IndexFunc(chips, func(c Chip) bool { return c.Field == "Paquet" })
+	c := chips[i]
+	if c.Op != "ne contient pas" || !c.Edit.Text || !c.Edit.Negated || c.Edit.Value != "ssl" || c.Edit.Path != "/failles" {
+		t.Errorf("éditeur texte : %s %+v", c.Op, c.Edit)
+	}
+	if !slices.Contains(c.Edit.Keep, Hidden{ParamFilter, "gravite:est:haute"}) || slices.ContainsFunc(c.Edit.Keep, func(h Hidden) bool { return strings.HasPrefix(h.Value, "paquet:") }) {
+		t.Errorf("champs conservés : %+v", c.Edit.Keep)
+	}
+}
+
+// Deux choix oui/non se règlent d'un clic ; au-delà de quelques choix, on les cherche.
+func TestMenuShapes(t *testing.T) {
+	many := make([]Choice, longChoices+1)
+	for i := range many {
+		many[i] = Choice{strings.Repeat("a", i+1), "x"}
+	}
+	s := Schema[row]{
+		{Key: "fixe", Kind: Enum, Choices: []Choice{{"oui", "Oui"}, {"non", "Non"}}},
+		{Key: "cible", Kind: Enum, Choices: many},
+	}
+	m := s.Menus(State{Path: "/x"}, nil)
+	if !m[0].Bool || m[0].Long || m[1].Bool || !m[1].Long {
+		t.Errorf("menus : %+v", m)
 	}
 }

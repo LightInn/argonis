@@ -526,18 +526,23 @@ func filtered(f store.FindingFilter) bool {
 		f.Dismissed || !f.Since.IsZero() || f.Relevance != relevance.Relevant
 }
 
-// canonicalURL : une liste redemandée par le formulaire « + Filtre » (ajout, op, v) donne à
-// htmx l'adresse propre de la vue, celle qu'on met en favori.
+// canonicalURL : le formulaire « + Filtre » (ajout, op, v) devient des règles f dans la requête
+// avant tout rendu, pour que la barre les montre, et htmx pose cette adresse-là.
 func canonicalURL(w http.ResponseWriter, r *http.Request, params []string, parse func(url.Values) []grid.Rule) {
 	q := r.URL.Query()
-	if r.Header.Get("HX-Request") == "true" && q.Has("ajout") {
-		st := grid.State{Path: r.URL.Path, Query: listQuery(r.Context(), q, params)}
-		w.Header().Set("HX-Push-Url", st.Canonical(parse(q)))
+	if !q.Has("ajout") {
+		return
 	}
+	st := grid.State{Path: r.URL.EscapedPath(), Query: listQuery(r.Context(), q, params)}
+	canonical := st.Canonical(parse(q))
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Push-Url", canonical)
+	}
+	_, r.URL.RawQuery, _ = strings.Cut(canonical, "?")
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, findingParams, findingSchema(nil, time.Now()).Parse)
+	canonicalURL(w, r, failleParams, findingSchema(nil, time.Now()).Parse)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -561,13 +566,13 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	facets, err := s.facetsOf(ctx, "", now)
+	facets, err := s.facetsOf(ctx, f.TargetID, now)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Rows: rows, Now: now}
-	d.List = findingView("/failles", listQuery(ctx, q, findingParams), f, facets, rows.Sev, now)
+	d.List = findingView("/failles", listQuery(ctx, q, failleParams), f, facets, rows.Sev, now)
 	for _, rule := range findingSchema(nil, d.Now).Parse(q) {
 		d.Rules = append(d.Rules, rule.Param())
 	}

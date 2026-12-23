@@ -93,7 +93,11 @@ func (st State) Tabs(presets []Preset) []Tab {
 }
 
 // Chip : un filtre actif, avec le lien qui le retire.
-type Chip struct{ Field, Op, Value, Remove string }
+type Chip struct {
+	Field, Op, Value, Remove string
+	// Edit : l'éditeur du champ, ouvert d'un clic sur la valeur (nil : la valeur ne se change pas).
+	Edit *Menu
+}
 
 // opLabels : les opérateurs tels qu'on les lit.
 var opLabels = map[string]string{Is: "est", Not: "n'est pas", Has: "contient", Min: "au moins", Max: "au plus"}
@@ -109,6 +113,10 @@ func (s Schema[T]) Chips(st State, rules []Rule) []Chip {
 		}
 		seen = append(seen, k)
 		f, _ := s.Field(r.Field)
+		label := opLabels[r.Op]
+		if f.Kind == Text && r.Op == Not {
+			label = "ne contient pas"
+		}
 		var values []string
 		rest := url.Values{}
 		for _, o := range rules {
@@ -118,7 +126,8 @@ func (s Schema[T]) Chips(st State, rules []Rule) []Chip {
 				rest.Add(ParamFilter, o.Param())
 			}
 		}
-		out = append(out, Chip{Field: f.Label, Op: opLabels[r.Op], Value: strings.Join(values, ", "), Remove: st.Href(rest, ParamFilter)})
+		edit := f.menu(st.Path, st.Hidden(ParamFilter), rules, r.Op)
+		out = append(out, Chip{Field: f.Label, Op: label, Value: strings.Join(values, ", "), Remove: st.Href(rest, ParamFilter), Edit: &edit})
 	}
 	return out
 }
@@ -166,35 +175,51 @@ type Menu struct {
 	Negated, Atmost bool     // Enum : « n'est pas » ; Number : « au plus »
 	Keep            []Hidden // les autres paramètres et les règles des autres champs
 	Active          bool
+	Path            string
+	// Bool : deux choix qui s'excluent, un clic suffit. Long : assez de choix pour y chercher.
+	Bool, Long bool
 }
+
+// Au-delà, les choix d'un menu se cherchent.
+const longChoices = 8
 
 // Menus : un menu par champ filtrable. Un Enum sans valeur proposée n'en a pas.
 func (s Schema[T]) Menus(st State, rules []Rule) []Menu {
 	keep := st.Hidden(ParamFilter)
 	var out []Menu
 	for _, f := range s {
-		if f.Kind == Enum && len(f.Choices) == 0 {
-			continue
+		if f.Kind != Enum || len(f.Choices) > 0 {
+			out = append(out, f.menu(st.Path, keep, rules, ""))
 		}
-		m := Menu{Key: f.Key, Label: f.Label, Text: f.Kind == Text, Number: f.Kind == Number, Keep: slices.Clone(keep)}
-		var mine []string
-		for _, r := range rules {
-			if r.Field != f.Key {
-				m.Keep = append(m.Keep, Hidden{ParamFilter, r.Param()})
-				continue
-			}
-			mine = append(mine, r.Value)
-			m.Active = true
-			m.Negated = r.Op == Not
-			m.Atmost = r.Op == Max
-			m.Value = r.Value
-		}
-		for _, c := range f.Choices {
-			m.Choices = append(m.Choices, MenuChoice{c.Value, c.Label, slices.Contains(mine, c.Value)})
-		}
-		out = append(out, m)
 	}
 	return out
+}
+
+// menu : l'éditeur d'un champ. editing est l'opérateur de la puce qu'on change ("" : on ajoute).
+func (f Field[T]) menu(path string, keep []Hidden, rules []Rule, editing string) Menu {
+	m := Menu{Key: f.Key, Label: f.Label, Text: f.Kind == Text, Number: f.Kind == Number, Keep: slices.Clone(keep), Path: path, Long: len(f.Choices) > longChoices}
+	m.Bool = len(f.Choices) == 2 && f.Choices[0].Value == "oui" && f.Choices[1].Value == "non"
+	var mine []string
+	for _, r := range rules {
+		other := r.Field != f.Key
+		// Parse remplace tout un champ à choix, mais le seul opérateur d'un texte ou d'un nombre :
+		// les autres voyagent avec le formulaire.
+		if other || (f.Kind != Enum && r.Op != editing) {
+			m.Keep = append(m.Keep, Hidden{ParamFilter, r.Param()})
+		}
+		if other || (editing != "" && r.Op != editing) {
+			continue
+		}
+		mine = append(mine, r.Value)
+		m.Active = true
+		m.Negated = r.Op == Not
+		m.Atmost = r.Op == Max
+		m.Value = r.Value
+	}
+	for _, c := range f.Choices {
+		m.Choices = append(m.Choices, MenuChoice{c.Value, c.Label, slices.Contains(mine, c.Value)})
+	}
+	return m
 }
 
 // Head : l'en-tête d'une colonne.

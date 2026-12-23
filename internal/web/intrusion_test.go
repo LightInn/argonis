@@ -131,6 +131,14 @@ func TestIntrusionsPageShowsUnreadable(t *testing.T) {
 	}
 }
 
+// La tuile d'une machine dont le contrôle a échoué le dit, même si sa référence reste à valider.
+func TestIntrusionTilePutsFailureFirst(t *testing.T) {
+	failed := intrusionMachine{Node: "vm", Baseline: true, Unverified: true}
+	if got := failed.tile().Label; got != "non vérifiée" {
+		t.Errorf("tuile : %s", got)
+	}
+}
+
 func TestIntrusionsEmptyState(t *testing.T) {
 	_, h := intrusionServer(t)
 	code, body, _ := get(t, h, "GET", "/intrusions", nil)

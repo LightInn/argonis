@@ -842,20 +842,20 @@ td.nowrap { white-space: nowrap; }
 
 /* ---- Liste des failles : une ligne lisible d'un regard (quoi, où, gravité, correctif),
    le reste au dépliage. Une faille répétée sur plusieurs cibles tient en une ligne. */
-.flist { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }
+.flist { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: clip; }
 .frow-head, .frow > summary { display: flex; gap: 16px; align-items: center; padding: 0 20px; }
 .frow-head { height: 40px; font: 400 11px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); border-bottom: 1px solid var(--line); }
 .frow-head > * { overflow: hidden; white-space: nowrap; }
 .frow-head a { color: inherit; text-decoration: none; }
 .frow-head a:hover, .frow-head a.on { color: var(--tx); }
 .frow-head a.on span { color: var(--blue); }
-.frow-head .c-faille, .frow > summary > .c-faille { flex: 1.2 1 0; min-width: 0; }
-.frow-head .c-paquet, .frow > summary > .c-paquet { flex: .9 1 0; min-width: 0; }
-.frow-head .c-ou, .frow > summary > .c-ou { flex: 1 1 0; min-width: 0; }
-.frow-head .c-gravite, .frow > summary > .c-gravite { flex: 0 0 188px; }
-.frow-head .c-priorite, .frow > summary > .c-priorite { flex: 0 0 110px; }
-.frow-head .c-correctif, .frow > summary > .c-correctif { flex: 0 0 136px; }
-.frow-head .c-vue, .frow > summary > .c-vue { flex: 0 0 104px; text-align: right; }
+.frow-head .c-faille, .frow > summary > .c-faille { flex: var(--w-faille, 1.2 1 0); min-width: 0; }
+.frow-head .c-paquet, .frow > summary > .c-paquet { flex: var(--w-paquet, .9 1 0); min-width: 0; }
+.frow-head .c-ou, .frow > summary > .c-ou { flex: var(--w-ou, 1 1 0); min-width: 0; }
+.frow-head .c-gravite, .frow > summary > .c-gravite { flex: var(--w-gravite, 0 0 188px); }
+.frow-head .c-priorite, .frow > summary > .c-priorite { flex: var(--w-priorite, 0 0 110px); }
+.frow-head .c-correctif, .frow > summary > .c-correctif { flex: var(--w-correctif, 0 0 136px); }
+.frow-head .c-vue, .frow > summary > .c-vue { flex: var(--w-vue, 0 0 104px); text-align: right; }
 .f-pkg code { font-size: 12px; }
 .f-seen { color: var(--t3); font: 400 11.5px/1 var(--mono); }
 .hide-paquet .c-paquet, .hide-ou .c-ou, .hide-gravite .c-gravite, .hide-priorite .c-priorite, .hide-correctif .c-correctif, .hide-vue .c-vue { display: none !important; }
@@ -1098,13 +1098,15 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 .sw.sev-critical { background: var(--crit); } .sw.sev-high { background: var(--haute); } .sw.sev-medium { background: var(--moy); } .sw.sev-low { background: var(--basse); } .sw.sev-unknown { background: var(--rang); }
 .dg-empty { padding: 32px 0; text-align: center; }
 
-/* Attente d'une liste : les vraies lignes deviennent des barres, à leur taille exacte, et un reflet
-   tramé les traverse en 12 pas. Passé 180 ms seulement : une réponse rapide ne clignote pas. */
-.dg.htmx-request .frow > summary > span, #grid.htmx-request .frow > summary > span { animation: skel-bar 0s linear .18s forwards, skel-run 1.1s steps(12) .18s infinite; }
-#grid.htmx-request .frow > summary > span > * { animation: skel-hide 0s linear .18s forwards; }
-@keyframes skel-bar { to { color: transparent; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='4'%3E%3Cpath d='M0 0h1v1H0zM4 2h1v1H4zM8 0h1v1H8zM12 2h1v1h-1zM16 0h1v1h-1zM18 2h1v1h-1zM20 0h1v1h-1zM22 2h1v1h-1zM24 0h1v1h-1zM24 2h1v1h-1zM26 1h1v1h-1zM26 3h1v1h-1zM28 0h1v1h-1zM28 2h1v1h-1zM30 1h1v1h-1zM30 3h1v1h-1zM32 0h1v1h-1zM34 2h1v1h-1zM36 0h1v1h-1zM40 2h1v1h-1zM44 0h1v1h-1z' fill='%238C93A3' fill-opacity='.45'/%3E%3C/svg%3E") 0 50% / 160px 12px repeat-x, linear-gradient(var(--track), var(--track)) 0 50% / 100% 12px no-repeat; } }
-@keyframes skel-run { from { background-position: 0 50%, 0 50%; } to { background-position: 160px 50%, 0 50%; } }
-@keyframes skel-hide { to { visibility: hidden; } }
+/* Attente d'une liste : les anciennes lignes restent en place ; passé 300 ms elles pâlissent et un
+   front avance en haut. Une réponse rapide ne fait rien clignoter. */
+#grid.htmx-request .flist, #grid.htmx-request .tgrid, #grid.htmx-request .act-rows, #grid.htmx-request .days { animation: dg-dim 0s linear .3s forwards; }
+#grid.htmx-request::after { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 2px; visibility: hidden; background: linear-gradient(var(--blue), var(--blue)) 0 0 / 30% 100% no-repeat; animation: skel-show 0s linear .18s forwards, load-run 1.4s steps(28) .18s infinite; }
+@keyframes dg-dim { to { opacity: .55; } }
+/* Premier chargement d'un détail : des barres à la place des lignes qui arrivent. */
+.ar-lazy > p, .pg-lazy > p, .kind-lazy > p { color: transparent; height: 44px; margin: 0; background:
+  linear-gradient(var(--track), var(--track)) 0 6px / 62% 10px no-repeat, linear-gradient(var(--track), var(--track)) 0 26px / 38% 10px no-repeat; animation: skel-blink 1.2s steps(2) infinite; }
+@keyframes skel-blink { 50% { opacity: .55; } }
 /* Changement de page depuis le dock : un front tramé en haut de l'écran */
 .pageload { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; pointer-events: none; visibility: hidden;
   background: linear-gradient(var(--blue), var(--blue)) 0 0 / 30% 100% no-repeat; }
@@ -1142,7 +1144,7 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 }
 
 /* ---- Tableau des cibles (Projets à plat). */
-.tgrid { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }
+.tgrid { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: clip; }
 .tg-head, .tg-row { display: flex; gap: 16px; align-items: center; padding: 0 20px; }
 .tg-head { height: 40px; font: 400 11px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); border-bottom: 1px solid var(--line); }
 .tg-head a { color: inherit; text-decoration: none; white-space: nowrap; }
@@ -1151,11 +1153,12 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 .tg-row { min-height: 52px; padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--tx); text-decoration: none; font-size: 13px; }
 .tg-row:last-child { border-bottom: 0; }
 .tg-row:hover { background: var(--hover); }
-.tgrid .c-cible { flex: 1.6 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+.tgrid .c-cible { flex: var(--w-cible, 1.6 1 0); min-width: 0; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
 .tgrid .c-cible small { flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); font: 400 11px/16px var(--mono); }
 .tgrid .c-cible b { font-weight: 500; }
-.tgrid .c-projet, .tgrid .c-machine { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
-.tgrid .c-gestes, .tgrid .c-failles, .tgrid .c-critiques, .tgrid .c-expo { flex: 0 0 96px; }
+.tgrid .c-projet { flex: var(--w-projet, 1 1 0); } .tgrid .c-machine { flex: var(--w-machine, 1 1 0); }
+.tgrid .c-projet, .tgrid .c-machine { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); }
+.tgrid .c-gestes { flex: var(--w-gestes, 0 0 96px); } .tgrid .c-failles { flex: var(--w-failles, 0 0 96px); } .tgrid .c-critiques { flex: var(--w-critiques, 0 0 96px); } .tgrid .c-expo { flex: var(--w-expo, 0 0 96px); }
 .tgrid i { font-style: normal; color: var(--t3); }
 .tgrid em { font-style: normal; display: none; }
 .hide-projet .tgrid .c-projet, .hide-machine .tgrid .c-machine, .hide-gestes .tgrid .c-gestes, .hide-failles .tgrid .c-failles, .hide-critiques .tgrid .c-critiques, .hide-expo .tgrid .c-expo { display: none; }
@@ -1177,3 +1180,93 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 .mx span { font-size: 12px; color: var(--t2); }
 .mx .mx-crit::before { background: var(--crit); } .mx .mx-blue::before { background: var(--blue); }
 .mx .mx-moy::before { background: var(--moy); } .mx .mx-basse::before { background: var(--basse); }
+
+/* ---- Ressenti des listes. */
+/* En-tête collant : on sait toujours quelle colonne on lit. */
+.frow-head, .tg-head { position: sticky; top: 0; z-index: 3; background: var(--card); }
+/* Les lignes hors de l'écran ne sont ni mises en page ni peintes. */
+.frow, .tg-row { content-visibility: auto; contain-intrinsic-size: auto 53px; }
+.frow[open] { content-visibility: visible; }
+/* Première arrivée seulement : les lignes montent. Jamais à un tri ou à un filtre. */
+#grid.reveal .flist, #grid.reveal .tgrid, #grid.reveal .act-rows { animation: dg-reveal .14s var(--e-out); }
+@keyframes dg-reveal { from { opacity: 0; transform: translateY(4px); } }
+
+/* Recherche : elle s'élargit au travail, avec un léger dépassement. */
+.dg-search { max-width: 280px; transition: max-width .35s cubic-bezier(.34, 1.56, .64, 1); }
+.dg-search:focus-within, .dg-search:has(input:not(:placeholder-shown)) { max-width: 400px; }
+.dg-push { flex: 1; }
+
+/* « + Filtre » : pointillé tant qu'il invite ; le + pivote quand le menu est ouvert. */
+.dg-add > summary { gap: 8px; border: 1px dashed var(--ring-2); }
+.dg-add > summary:hover { border-color: var(--t3); }
+.dg-add > summary i { position: relative; width: 10px; height: 10px; transition: transform .15s var(--e-out); }
+.dg-add > summary i::before, .dg-add > summary i::after { content: ""; position: absolute; background: currentColor; }
+.dg-add > summary i::before { left: 4px; top: 0; width: 2px; height: 10px; } .dg-add > summary i::after { left: 0; top: 4px; width: 10px; height: 2px; }
+.dg-add[open] > summary i { transform: rotate(45deg); }
+.dg-add-short > summary { width: 36px; padding: 0; justify-content: center; }
+.dg-add-short > summary span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* La valeur d'une puce s'ouvre sur son éditeur ; le chevron le dit. */
+.dg-chip { overflow: visible; }
+.dg-chip > .dg-edit { padding: 0; }
+.dg-edit > summary { height: 100%; min-height: 34px; border-radius: 0; gap: 8px; padding: 0 10px; color: var(--tx); font-size: 12.5px; }
+.dg-edit > summary::after { content: ""; width: 5px; height: 5px; border: solid var(--t3); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform .15s var(--e-out); }
+.dg-edit[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+.dg-edit form { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.dg-edit form input[type=text], .dg-edit form select { height: 34px; width: 100%; }
+.dg-bool { display: flex; gap: 2px; }
+.dg-bool button { flex: 1; min-height: 34px; font: inherit; font-size: 13px; font-weight: 600; color: var(--t2); background: var(--s2); border: 0; border-radius: 6px; cursor: pointer; }
+.dg-bool button:hover { background: var(--hover); color: var(--tx); }
+.dg-bool button.on { background: var(--btn); color: var(--on-btn); }
+.dg-field form input.dg-find, .dg-edit form input.dg-find { height: 30px; }
+
+/* Menus : ils sortent de leur bouton. */
+.dg-pop[open] > .dg-panel { animation: dg-pop .12s var(--e-out); transform-origin: top left; }
+/* `main` a son propre plan : il passe devant le dock le temps qu'un menu est ouvert. */
+main:has(.dg-pop[open]) { z-index: 35; } .dg-chrome:has(.dg-pop[open]) { z-index: 50; }
+@keyframes dg-pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+.dg-sort { display: none; }
+.dg-sort .dg-panel { width: 200px; left: auto; right: 0; }
+.dg-sort a { display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 6px; color: var(--tx); text-decoration: none; font-size: 13px; }
+.dg-sort a:hover { background: var(--hover); }
+.dg-sort a.on { color: var(--blue); }
+.dg-tabs a:active, .dg-bool button:active, .dg-pop > summary:active { transform: translateY(1px); }
+
+/* Poignée de colonne : double-clic pour revenir à la largeur d'origine. */
+[data-col] { position: relative; }
+.dg-rsz { position: absolute; top: 4px; bottom: 4px; right: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.dg-rsz::after { content: ""; position: absolute; top: 6px; bottom: 6px; right: 1px; width: 1px; background: var(--ring-2); opacity: 0; }
+.frow-head:hover .dg-rsz::after, .tg-head:hover .dg-rsz::after { opacity: 1; }
+.dg-rsz:hover::after, .dg-rsz.drag::after { background: var(--blue); width: 2px; opacity: 1; }
+body.resizing { cursor: col-resize; user-select: none; }
+
+/* Menu d'une ligne (clic droit, ou touche Menu). */
+.dg-ctx { position: fixed; z-index: 70; min-width: 220px; max-width: 340px; padding: 6px; background: var(--card); box-shadow: 0 0 0 1px var(--ring-2), 0 16px 40px rgba(0, 0, 0, .5); border-radius: 10px; animation: dg-pop .1s var(--e-out); }
+.dg-ctx a, .dg-ctx button { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--tx); font: inherit; font-size: 13px; text-align: left; text-decoration: none; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dg-ctx a:hover, .dg-ctx button:hover, .dg-ctx a:focus-visible, .dg-ctx button:focus-visible { background: var(--hover); }
+.dg-ctx hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+/* Vues enregistrées : à la suite des onglets, pointillées pour les distinguer. */
+.dg-view { display: inline-flex; align-items: center; border: 1px dashed var(--ring-2); border-radius: 8px; }
+.dg-view a { border-radius: 7px 0 0 7px; height: 32px; }
+.dg-view button { width: 28px; height: 32px; border: 0; background: transparent; color: var(--t3); cursor: pointer; font-size: 14px; }
+.dg-view button:hover { color: var(--crit); }
+.dg-save .dg-panel { width: 240px; }
+.dg-save form { display: flex; flex-direction: column; gap: 8px; padding: 6px; margin: 0; }
+.dg-save input { height: 34px; width: 100%; }
+
+@media (max-width: 980px) { .dg-sort { display: block; } .dg-rsz { display: none; } }
+@media (max-width: 640px) {
+  .dg-push { display: none; }
+  .dg-search, .dg-search:focus-within { max-width: none; }
+  /* Feuille du bas : elle monte, le reste s'assombrit. */
+  .dg-pop[open]::before { content: ""; position: fixed; inset: 0; background: rgba(0, 0, 0, .45); z-index: 19; }
+  .dg-pop[open] > .dg-panel { animation: dg-sheet .35s cubic-bezier(.32, .72, 0, 1); bottom: 0; left: 0; right: 0; border-radius: 16px 16px 0 0; padding: 12px 12px calc(16px + env(safe-area-inset-bottom)); max-height: 70vh; z-index: 40; }
+  .dg-pop[open] { z-index: 45; }
+  .dg-field > summary, .dg-sort a, .dg-choices label { min-height: 44px; }
+}
+@keyframes dg-sheet { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .dg-search, .dg-add > summary i, .dg-edit > summary::after { transition: none; }
+  .dg-pop[open] > .dg-panel, .dg-ctx, #grid.reveal .flist, #grid.reveal .tgrid, #grid.reveal .act-rows, .ar-lazy > p, .pg-lazy > p, .kind-lazy > p { animation: none; }
+}

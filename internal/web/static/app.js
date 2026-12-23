@@ -410,55 +410,6 @@
     if (el && el.closest(".kind-fold")) openHash();
   });
 
-  // ---------------------------------------------------------------- listes
-  // Colonnes : chacun masque celles qu'il ne lit pas, ce navigateur s'en souvient (par page).
-  function columnsKey() { return "argonis-cols-" + location.pathname.split("/")[1]; }
-  function hiddenColumns() { return (store(columnsKey()) || "").split(" ").filter(Boolean); }
-  function columns() {
-    var grid = $("#grid"), menu = $("[data-cols]"), on = $(".dg-tabs a.on");
-    if (on) on.parentElement.scrollLeft = Math.max(0, on.offsetLeft - 24); // la vue allumée reste en vue
-    if (!grid) return;
-    var off = hiddenColumns();
-    $$("[data-col]", grid).forEach(function (h) { grid.classList.toggle("hide-" + h.getAttribute("data-col"), off.indexOf(h.getAttribute("data-col")) >= 0); });
-    if (!menu) return;
-    var panel = $(".dg-panel", menu), heads = $$("[data-col]", grid).slice(1); // la première reste
-    menu.hidden = !heads.length;
-    panel.textContent = "";
-    heads.forEach(function (h) {
-      var key = h.getAttribute("data-col"), label = doc.createElement("label"), box = doc.createElement("input");
-      box.type = "checkbox"; box.checked = off.indexOf(key) < 0; box.setAttribute("data-col-toggle", key);
-      label.appendChild(box); label.appendChild(doc.createTextNode(h.textContent.replace(/[↑↓]/g, "").trim()));
-      panel.appendChild(label);
-    });
-  }
-  doc.addEventListener("change", function (e) {
-    var key = e.target.getAttribute && e.target.getAttribute("data-col-toggle");
-    if (!key) return;
-    var off = hiddenColumns().filter(function (k) { return k !== key; });
-    if (!e.target.checked) off.push(key);
-    store(columnsKey(), off.join(" "));
-    $("#grid").classList.toggle("hide-" + key, !e.target.checked);
-  });
-  // Les menus se ferment comme des menus : au clic dehors et avec Échap.
-  function closeMenus(except) {
-    $$("details.dg-pop[open], details.fab[open]").forEach(function (d) { if (!except || !d.contains(except)) d.open = false; });
-  }
-  doc.addEventListener("click", function (e) { closeMenus(e.target); });
-  doc.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !$("dialog[open]")) {
-      var open = $("details.dg-pop[open], details.fab[open]");
-      if (open) { open.open = false; $("summary", open).focus(); }
-      return;
-    }
-    // j / k : la ligne suivante, précédente ; Entrée la déplie (c'est un <summary>)
-    var tag = (e.target.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select" || e.metaKey || e.ctrlKey || e.altKey || $("dialog[open]")) return;
-    if (e.key !== "j" && e.key !== "k") return;
-    var rows = $$("#grid details > summary").filter(function (r) { return r.offsetParent && r.parentElement.matches(".frow, .act-row, .noise-group"); });
-    if (!rows.length) return;
-    var i = rows.indexOf(doc.activeElement), next = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + (e.key === "j" ? 1 : -1)))];
-    e.preventDefault(); next.focus(); next.scrollIntoView({ block: "nearest" });
-  });
   doc.addEventListener("htmx:afterRequest", function (e) {
     var t = e.detail && e.detail.elt;
     if (t && t.hasAttribute && t.hasAttribute("data-scan")) { t.textContent = e.detail.successful ? "Analyse demandée" : "La demande a échoué"; fetchScene(); }
@@ -476,7 +427,6 @@
     syncSober();
     openHash();
     onceNotices();
-    columns();
     if (doc.body.classList.contains("pre-page")) setInterval(fetchScene, 60000);
   }
   // ---------------------------------------------------------------- filtre des listes à cocher
@@ -491,7 +441,7 @@
 
   doc.addEventListener("DOMContentLoaded", boot);
   doc.addEventListener("htmx:afterSettle", function (e) {
-    clock(); magnets(); syncSober(); readerMode(); onceNotices(); columns();
+    clock(); magnets(); syncSober(); readerMode(); onceNotices();
     if (e.target === doc.body) { phoneFolds(); fetchScene(); window.scrollTo(0, 0); openHash(); }
   });
   doc.addEventListener("argonis:resize", function () { drawScene(true); });

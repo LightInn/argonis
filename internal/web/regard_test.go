@@ -79,7 +79,10 @@ func TestFaillesFilterRules(t *testing.T) {
 	if !strings.Contains(body, `class="dg-chip"><span>Paquet</span>`) || strings.Contains(body, "inconnu=1") {
 		t.Errorf("puce absente ou paramètre inconnu recopié :\n%s", body)
 	}
-	_, _, hdr := get(t, h, "GET", "/failles?ajout=paquet&op=contient&v=lodash&q=", map[string]string{"HX-Request": "true"})
+	_, added, hdr := get(t, h, "GET", "/failles?ajout=paquet&op=contient&v=lodash&q=", map[string]string{"HX-Request": "true"})
+	if !strings.Contains(added, `class="dg-chip"><span>Paquet</span>`) {
+		t.Errorf("la règle ajoutée n'a pas de puce :\n%s", added)
+	}
 	if got := hdr.Get("HX-Push-Url"); got != "/failles?f=paquet%3Acontient%3Alodash" {
 		t.Errorf("adresse de la vue : %q", got)
 	}
@@ -262,5 +265,38 @@ func TestExportFollowsRules(t *testing.T) {
 		if _, body, _ := get(t, h, "GET", url, nil); strings.Contains(body, "GHSA-aaaa-bbbb-cccc") != want {
 			t.Errorf("%s : faille dans le fichier : %v\n%s", url, !want, body)
 		}
+	}
+}
+
+// Une restriction venue de l'adresse (lien d'alerte, favori d'avant) se voit et s'efface.
+func TestAddressFiltersShow(t *testing.T) {
+	st := seed(t)
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, body, _ := get(t, h, "GET", "/failles?kev=1&since=1", nil)
+	for _, want := range []string{`<span>Exploitée</span>`, `<span>Apparues</span>`, `class="dg-clear" href="/failles"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("kev et since : %q absent", want)
+		}
+	}
+	// L'onglet allumé dit déjà son filtre : pas de puce en double.
+	if _, body, _ = get(t, h, "GET", "/failles?kev=1", nil); strings.Contains(body, `class="dg-chip"`) {
+		t.Error("l'onglet Exploitées ne doit pas doubler d'une puce")
+	}
+	for _, query := range []string{"priority=haute", "relevance=unlikely", "target=host"} {
+		_, body, _ = get(t, h, "GET", "/failles?"+query, nil)
+		if !strings.Contains(body, `class="dg-chip"`) || !strings.Contains(body, `class="dg-clear" href="/failles"`) {
+			t.Errorf("%s : ni puce, ni « Effacer » qui le retire", query)
+		}
+	}
+	// La cible d'une adresse ancienne survit au tri et aux onglets.
+	if _, body, _ = get(t, h, "GET", "/failles?target=host", nil); !strings.Contains(body, "target=host&amp;tri=") {
+		t.Error("la cible disparaît des liens de tri")
+	}
+	if _, body, _ = get(t, h, "GET", "/projets?tri=-failles&q=x", nil); !strings.Contains(body, `<a href="/projets">Par groupe`) {
+		t.Error("« Par groupe » doit quitter la liste à plat")
 	}
 }

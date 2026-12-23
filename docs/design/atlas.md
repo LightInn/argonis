@@ -288,7 +288,8 @@ Les composants ont des bords nets et des états lisibles sans couleur seule. La 
 - **Interrupteur** : piste plate, curseur carré, état écrit à côté pour les lecteurs d’écran.
 - **Champ** : rayon 8 px, filet 1 px qui passe à `blue` au focus.
 - **Progression** : piste plate `#1E2538`, partie faite en aplat, **front tramé** sur les derniers pixels. On voit qu’elle avance sans qu’elle bouge en continu.
-- **Squelette** : lignes plates, un reflet tramé qui passe en 12 pas, à la largeur exacte des vraies lignes.
+- **Squelette** : lignes plates, un reflet tramé qui passe en 12 pas, à la largeur exacte des vraies lignes. Au premier chargement seulement.
+- **Liste qu’on refiltre** : les anciennes lignes restent en place ; passé 300 ms elles pâlissent et un front avance au-dessus. Une réponse rapide ne fait rien clignoter.
 
 ### Apparition d’une donnée
 

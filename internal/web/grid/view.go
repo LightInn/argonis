@@ -53,12 +53,23 @@ func (st State) Canonical(rules []Rule) string {
 	return st.Href(set, ParamFilter)
 }
 
-// Preset : une vue toute faite. Set donne les paramètres qui la définissent ; Count, son
-// nombre de lignes (-1 : non compté).
+// Preset : une vue toute faite, c'est-à-dire un jeu de règles. Set donne les paramètres qu'elle
+// écrit dans l'adresse (ses règles, en f) ; Match, les règles que la liste montre alors en
+// puces, les implicites comprises ; Count, son nombre de lignes (-1 : non compté).
 type Preset struct {
 	Label string
 	Set   url.Values
+	Match []Rule
 	Count int
+}
+
+// Rules : un preset fait des règles données, qu'il écrit dans l'adresse et montre.
+func Rules(label string, count int, rules ...Rule) Preset {
+	p := Preset{Label: label, Count: count, Match: rules, Set: url.Values{}}
+	for _, r := range rules {
+		p.Set.Add(ParamFilter, r.Param())
+	}
+	return p
 }
 
 // Tab : un preset prêt à afficher.
@@ -68,33 +79,56 @@ type Tab struct {
 	Counted, On bool
 }
 
-// Tabs : les presets. L'onglet allumé est celui dont les paramètres sont exactement ceux de
-// l'adresse, parmi les paramètres que les presets définissent : une recherche ou un filtre
-// ajouté le laisse allumé. Choisir un preset garde la recherche et le tri.
-func (st State) Tabs(presets []Preset) []Tab {
-	var own []string
+// fits dit si le preset est en place : toutes ses règles sont parmi les règles actives, et ses
+// paramètres autres que f sont dans l'adresse. score départage : le plus précis l'emporte.
+func (st State) fits(p Preset, active []Rule) (score int, ok bool) {
+	for _, r := range p.Match {
+		if !slices.Contains(active, r) {
+			return 0, false
+		}
+	}
+	score = len(p.Match)
+	for k := range p.Set {
+		if k == ParamFilter {
+			continue
+		}
+		if st.Query.Get(k) != p.Set.Get(k) {
+			return 0, false
+		}
+		score++
+	}
+	return score, true
+}
+
+// Tabs : les presets, d'après les règles actives. L'onglet allumé est le plus précis de ceux
+// qui sont en place : ajouter un filtre ou une recherche le laisse allumé. Choisir un preset
+// remplace les filtres et garde la recherche et le tri ; drop : d'autres paramètres à quitter.
+func (st State) Tabs(presets []Preset, active []Rule, drop ...string) []Tab {
+	drop = append(slices.Clone(drop), ParamFilter)
 	for _, p := range presets {
 		for k := range p.Set {
-			if !slices.Contains(own, k) {
-				own = append(own, k)
+			if !slices.Contains(drop, k) {
+				drop = append(drop, k)
 			}
 		}
 	}
 	out := make([]Tab, len(presets))
+	lit, best := -1, -1
 	for i, p := range presets {
-		on := true
-		for _, k := range own {
-			on = on && st.Query.Get(k) == p.Set.Get(k)
+		if score, ok := st.fits(p, active); ok && score > best {
+			lit, best = i, score
 		}
-		drop := append([]string{ParamFilter}, own...)
-		out[i] = Tab{Label: p.Label, Href: st.Href(p.Set, drop...), Count: p.Count, Counted: p.Count >= 0, On: on}
+		out[i] = Tab{Label: p.Label, Href: st.Href(p.Set, drop...), Count: p.Count, Counted: p.Count >= 0}
+	}
+	if lit >= 0 {
+		out[lit].On = true
 	}
 	return out
 }
 
-// Chip : un filtre actif, avec le lien qui le retire.
+// Chip : un filtre actif, avec le lien qui le retire. Key : le champ de la règle.
 type Chip struct {
-	Field, Op, Value, Remove string
+	Key, Field, Op, Value, Remove string
 	// Edit : l'éditeur du champ, ouvert d'un clic sur la valeur (nil : la valeur ne se change pas).
 	Edit *Menu
 }
@@ -127,7 +161,7 @@ func (s Schema[T]) Chips(st State, rules []Rule) []Chip {
 			}
 		}
 		edit := f.menu(st.Path, st.Hidden(ParamFilter), rules, r.Op)
-		out = append(out, Chip{Field: f.Label, Op: label, Value: strings.Join(values, ", "), Remove: st.Href(rest, ParamFilter), Edit: &edit})
+		out = append(out, Chip{Key: f.Key, Field: f.Label, Op: label, Value: strings.Join(values, ", "), Remove: st.Href(rest, ParamFilter), Edit: &edit})
 	}
 	return out
 }

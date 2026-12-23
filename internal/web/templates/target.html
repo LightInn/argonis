@@ -13,7 +13,7 @@
 {{if .Actions}}
 <section id="actions">
 <h2 class="section">À faire <span class="cap">{{len .Actions}} {{plural (len .Actions) "geste" "gestes"}}</span></h2>
-<div class="act-rows">{{range actionRows .Actions}}{{template "actionrow" .}}{{end}}</div>
+<div class="flist t-actions">{{template "acthead"}}{{range actionRows .Actions}}{{template "actionrow" .}}{{end}}</div>
 </section>
 {{end}}
 

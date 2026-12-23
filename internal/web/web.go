@@ -769,46 +769,16 @@ func (g *targetGroup) add(t store.TargetSummary) {
 	}
 }
 
+// filterFrom : ce que le magasin parcourt pour une liste de constats. Le tri des lignes est
+// fait par les règles (findingMatch) ; Relevance ne dit ici que la vue du bruit.
 func filterFrom(q url.Values) store.FindingFilter {
-	f := store.FindingFilter{
-		TargetID:    q.Get("target"),
-		Severity:    strings.ToUpper(q.Get(paramSeverity)),
-		Query:       q.Get("q"),
-		FixableOnly: q.Get(paramFixable) == "1",
-		WaitingOnly: q.Get(paramFixable) == "0",
-		KEVOnly:     q.Get(paramKEV) == "1",
-		Priority:    q.Get("priority"),
-		Dismissed:   q.Get("dismissed") == "1",
-		Relevance:   relevanceParam(q.Get("relevance")),
-		Limit:       pageSize,
-	}
-	if isNoiseView(f.Relevance) {
-		f.Limit = noiseLimit // regroupé par paquet : il faut la liste entière
+	f := store.FindingFilter{TargetID: q.Get(paramTarget), Query: q.Get("q"), All: true, Limit: pageSize}
+	if noiseOnly(findingRules(findingSchema(nil, time.Time{}), q)) {
+		f.Relevance, f.Limit = paramNoise, noiseLimit // regroupé par paquet : il faut la liste entière
 	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
 		f.Offset = o
 	}
-	if d, err := strconv.Atoi(q.Get(paramDays)); err == nil && d > 0 && d <= 365 {
-		f.Since = time.Now().AddDate(0, 0, -d)
-	}
-	if store.MinPriority(f.Priority) == 0 {
-		f.Priority = ""
-	}
-	if osv.SeverityRank(f.Severity) >= len(osv.Severities) {
-		f.Severity = ""
-	}
 	return f
-}
-
-// relevanceParam traduit le paramètre d'URL : par défaut seules les failles pertinentes
-// sont listées ; « all » les montre toutes.
-func relevanceParam(v string) string {
-	switch v {
-	case periodAll:
-		return ""
-	case paramNoise, relevance.Unlikely, relevance.Unused:
-		return v
-	}
-	return relevance.Relevant
 }
 
 // Taille d'une page de la liste des failles : au-delà, le bouton « afficher plus »
@@ -824,23 +794,6 @@ func isNoiseView(r string) bool {
 	return r == paramNoise || r == relevance.Unlikely || r == relevance.Unused
 }
 
-// findingsPage lit une page de constats et l'adresse de la suivante ("" : c'est la dernière).
-func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Values) ([]store.Finding, string, error) {
-	want := f.Limit
-	f.Limit++
-	found, err := s.Store.Findings(r.Context(), f)
-	if err != nil || len(found) <= want || isNoiseView(f.Relevance) {
-		return found[:min(len(found), want)], "", err
-	}
-	next := url.Values{}
-	for k, v := range q {
-		next[k] = v
-	}
-	next.Set("offset", strconv.Itoa(f.Offset+want))
-	next.Set("rows", "1")
-	return found[:want], "/findings?" + next.Encode(), nil
-}
-
 type findingsData struct {
 	Filter store.FindingFilter
 	Rows   rowPage
@@ -849,6 +802,7 @@ type findingsData struct {
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r, append(slices.Clone(failleParams), "offset", "rows"), findingSchema(nil, time.Now()).Parse, findingLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -862,7 +816,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	d := findingsData{Filter: f, Rows: rows, Now: now}
-	path := "/failles"
+	path := pathFailles
 	if f.TargetID != "" {
 		path = "/targets/" + url.PathEscape(f.TargetID)
 	}
@@ -895,7 +849,7 @@ type targetData struct {
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, findingParams, findingSchema(nil, time.Now()).Parse)
+	canonicalURL(w, r, findingParams, findingSchema(nil, time.Now()).Parse, findingLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return

@@ -19,13 +19,24 @@ const (
 	viewFailed  = "echec"
 )
 
-var targetViews = []struct{ key, label string }{
-	{"", "Par groupe"},
-	{viewTargets, "Toutes les cibles"},
-	{viewTodo, "Avec un geste"},
-	{viewExposed, "Exposées"},
-	{viewFailed, "Inventaire en échec"},
+const (
+	fieldExposed = "exposee"
+	fieldFailed  = "inventaire"
+)
+
+// targetViewRules : ce que disent les anciennes vues de « Projets ».
+var targetViewRules = map[string]grid.Rule{
+	viewTodo:    {Field: fieldTodo, Op: grid.Min, Value: "1"},
+	viewExposed: {Field: fieldExposed, Op: grid.Is, Value: yes},
+	viewFailed:  {Field: fieldFailed, Op: grid.Is, Value: yes},
 }
+
+var projectLegacy = legacy{paramView: func(v string) []grid.Rule {
+	if rule, ok := targetViewRules[v]; ok {
+		return []grid.Rule{rule}
+	}
+	return nil
+}}
 
 var targetParams = []string{"q", paramView, grid.ParamFilter, grid.ParamSort}
 
@@ -36,7 +47,7 @@ var targetColumns = []grid.Column{
 	{Key: fieldTodo, Label: labelTodo, Field: fieldTodo},
 	{Key: fieldVulns, Label: labelVulns, Field: fieldVulns},
 	{Key: fieldCrit, Label: labelCrit, Field: fieldCrit},
-	{Key: "expo", Label: "Exposition", Field: "exposee"},
+	{Key: "expo", Label: "Exposition", Field: fieldExposed},
 }
 
 type targetRow struct {
@@ -65,18 +76,6 @@ func targetRows(groups []projectGroup) []*targetRow {
 	return out
 }
 
-func (t *targetRow) inView(view string) bool {
-	switch view {
-	case viewTodo:
-		return t.Gestes > 0
-	case viewExposed:
-		return t.Exposed
-	case viewFailed:
-		return t.Failed
-	}
-	return true
-}
-
 func targetSchema(rows []*targetRow) grid.Schema[*targetRow] {
 	distinct := func(of func(*targetRow) string) []grid.Choice {
 		var values []string
@@ -101,7 +100,8 @@ func targetSchema(rows []*targetRow) grid.Schema[*targetRow] {
 		{Key: fieldMachine, Label: labelMachine, Kind: grid.Enum, Choices: distinct(node), Text: node},
 		{Key: "dossier", Label: "Dossier", Kind: grid.Enum, Choices: distinct(folder), Text: folder},
 		{Key: "image", Label: "Image", Kind: grid.Text, Text: func(t *targetRow) string { return t.Image }},
-		{Key: "exposee", Label: "Exposée", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Exposed) }},
+		{Key: fieldExposed, Label: "Exposée", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Exposed) }},
+		{Key: fieldFailed, Label: "Inventaire en échec", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Failed) }},
 		{Key: "telle", Label: "Utilisée telle quelle", Kind: grid.Enum, Choices: bools, Text: func(t *targetRow) string { return yesNo(t.Used) }},
 		{Key: fieldTodo, Label: labelTodo, Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Gestes })},
 		{Key: fieldVulns, Label: labelVulns, Kind: grid.Number, Num: num(func(t *targetRow) int { return t.Failles })},
@@ -116,19 +116,14 @@ func (d *projetsData) targetList(q url.Values) {
 	schema := targetSchema(rows)
 	rules := schema.Parse(q)
 	query := strings.TrimSpace(q.Get("q"))
-	view := q.Get(paramView)
-	if !slices.ContainsFunc(targetViews, func(v struct{ key, label string }) bool { return v.key == view }) {
-		view = ""
-	}
-	d.Flat = view != "" || query != "" || len(rules) > 0 || q.Get(grid.ParamSort) != ""
-	if d.Flat && view == "" {
-		view = viewTargets
-		q.Set(paramView, view)
+	cibles := q.Get(paramView) == viewTargets
+	d.Flat = cibles || query != "" || len(rules) > 0 || q.Get(grid.ParamSort) != ""
+	if d.Flat && !cibles {
+		q.Set(paramView, viewTargets)
 	}
 	st := grid.State{Path: path, Query: q}
-	presets := targetPresets(rows, len(d.Groups))
 	chips := schema.Chips(st, rules)
-	tabs := st.Tabs(presets)
+	tabs := st.Tabs(targetPresets(schema, rows, len(d.Groups)), rules)
 	// « Par groupe » n'est pas une liste à plat : la recherche, les filtres et le tri l'en sortiraient.
 	tabs[0].Href = st.Href(nil, "q", grid.ParamFilter, grid.ParamSort, paramView)
 	d.List = gridView{Bar: grid.Bar{
@@ -146,29 +141,37 @@ func (d *projetsData) targetList(q url.Values) {
 		return
 	}
 	order := schema.ParseSort(q)
-	d.Rows = schema.Apply(shownTargets(rows, view, query), rules, order)
+	d.Rows = schema.Apply(searchedTargets(rows, query), rules, order)
 	d.List.Heads = schema.Heads(st, order, targetColumns)
 }
 
 // targetPresets : les vues et leurs comptes ; « Par groupe » compte les groupes.
-func targetPresets(rows []*targetRow, groups int) []grid.Preset {
-	presets := make([]grid.Preset, len(targetViews))
-	for i, v := range targetViews {
-		n := groups
-		if v.key != "" {
-			n = len(shownTargets(rows, v.key, ""))
+func targetPresets(schema grid.Schema[*targetRow], rows []*targetRow, groups int) []grid.Preset {
+	view := func(label string, rule grid.Rule) grid.Preset {
+		match := schema.Matcher([]grid.Rule{rule})
+		n := 0
+		for _, r := range rows {
+			if match(r) {
+				n++
+			}
 		}
-		presets[i] = grid.Preset{Label: v.label, Set: url.Values{paramView: {v.key}}, Count: n}
+		return grid.Rules(label, n, rule)
 	}
-	return presets
+	return []grid.Preset{
+		{Label: "Par groupe", Count: groups},
+		{Label: "Toutes les cibles", Set: url.Values{paramView: {viewTargets}}, Count: len(rows)},
+		view("Avec un geste", targetViewRules[viewTodo]),
+		view("Exposées", targetViewRules[viewExposed]),
+		view("Inventaire en échec", targetViewRules[viewFailed]),
+	}
 }
 
-// shownTargets : les cibles d'une vue que la recherche retient.
-func shownTargets(rows []*targetRow, view, query string) []*targetRow {
+// searchedTargets : les cibles que la recherche retient.
+func searchedTargets(rows []*targetRow, query string) []*targetRow {
 	needle := strings.ToLower(query)
 	var out []*targetRow
 	for _, r := range rows {
-		if r.inView(view) && strings.Contains(strings.ToLower(r.Name+" "+r.Image+" "+r.Project+" "+r.Node), needle) {
+		if strings.Contains(strings.ToLower(r.Name+" "+r.Image+" "+r.Project+" "+r.Node), needle) {
 			out = append(out, r)
 		}
 	}

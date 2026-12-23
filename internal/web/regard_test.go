@@ -166,7 +166,7 @@ func TestCorrectifsViews(t *testing.T) {
 	}
 	h := srv.Handler()
 	_, all, _ := get(t, h, "GET", "/correctifs", nil)
-	rows := strings.Count(all, `class="act-row`)
+	rows := strings.Count(all, `class="frow act-row`)
 	if rows == 0 {
 		t.Fatalf("aucun geste sur le jeu de test :\n%s", all)
 	}
@@ -177,14 +177,14 @@ func TestCorrectifsViews(t *testing.T) {
 			t.Errorf("vue %s : code %d, onglet non allumé", v.key, code)
 		}
 		if v.key != viewReady {
-			shown += strings.Count(body, `class="act-row`)
+			shown += strings.Count(body, `class="frow act-row`)
 		}
 	}
 	if shown != rows {
 		t.Errorf("les vues montrent %d lignes, la page en a %d", shown, rows)
 	}
 	_, none, _ := get(t, h, "GET", "/correctifs?q=introuvable-xyz", nil)
-	if strings.Contains(none, `class="act-row`) || !strings.Contains(none, "Aucun geste ne correspond.") {
+	if strings.Contains(none, `class="frow act-row`) || !strings.Contains(none, "Aucun geste ne correspond.") {
 		t.Errorf("recherche sans résultat :\n%s", none)
 	}
 	_, byPkg, _ := get(t, h, "GET", "/correctifs?f=paquet:contient:lodash", nil)
@@ -277,14 +277,21 @@ func TestAddressFiltersShow(t *testing.T) {
 	}
 	h := srv.Handler()
 	_, body, _ := get(t, h, "GET", "/failles?kev=1&since=1", nil)
-	for _, want := range []string{`<span>Exploitée</span>`, `<span>Apparues</span>`, `class="dg-clear" href="/failles"`} {
+	for _, want := range []string{`<span>Exploitée en vrai</span>`, `<span>Vue depuis (jours)</span>`, `class="dg-clear" href="/failles"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("kev et since : %q absent", want)
 		}
 	}
-	// L'onglet allumé dit déjà son filtre : pas de puce en double.
-	if _, body, _ = get(t, h, "GET", "/failles?kev=1", nil); strings.Contains(body, `class="dg-chip"`) {
-		t.Error("l'onglet Exploitées ne doit pas doubler d'une puce")
+	// Un preset est un jeu de règles : elles se voient en puces, la pertinence implicite comprise.
+	_, body, _ = get(t, h, "GET", "/failles?f=exploitee:est:oui", nil)
+	for _, want := range []string{`<span>Pertinence</span>`, `<span>Exploitée en vrai</span>`, `aria-current="true">Exploitées`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preset Exploitées : %q absent", want)
+		}
+	}
+	// Retirer la pertinence, c'est demander tout.
+	if !strings.Contains(body, `href="/failles?f=exploitee%3Aest%3Aoui&amp;relevance=all"`) {
+		t.Error("la puce de pertinence doit mener à tout")
 	}
 	for _, query := range []string{"priority=haute", "relevance=unlikely", "target=host"} {
 		_, body, _ = get(t, h, "GET", "/failles?"+query, nil)

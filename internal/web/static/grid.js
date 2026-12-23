@@ -166,6 +166,19 @@
       add("machine", "machine", text(".c-machine"));
       return out;
     }
+    // Une ligne d'intrusion dit elle-même sa machine, sa nature et sa gravité.
+    if (row.parentElement.classList.contains("ix-row")) {
+      var node = row.getAttribute("data-machine"), grave = row.getAttribute("data-gravite");
+      if (node && node.indexOf(", ") < 0) add("machine", "machine", node);
+      add("nature", "nature", row.getAttribute("data-nature"), text(".c-nature").split(" · ")[0]);
+      if (grave) add("gravite", "gravite", grave);
+      return out;
+    }
+    // Une ligne de gestes : son genre, qui se filtre.
+    if (row.parentElement.classList.contains("act-row")) {
+      add("genre", "genre", row.getAttribute("data-genre"), text(".c-genre"));
+      return out;
+    }
     // Une ligne groupée réunit plusieurs failles : ni cible unique, ni correctif commun.
     var family = row.parentElement.classList.contains("frow-family");
     add("faille", "faille", text(".c-faille a"));
@@ -182,7 +195,7 @@
     if (fix) add("correctif", "correctif", fix.charAt(0) === "→" ? "oui" : "non", fix.charAt(0) === "→" ? "avec correctif" : "sans correctif");
     return out;
   }
-  var titles = { faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
+  var titles = { nature: "la nature", genre: "le genre", faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
   function context(row, column, x, y) {
     closeContext();
     // Seuls les champs que cette liste sait filtrer : ceux de « + Filtre », texte ou choix.
@@ -192,7 +205,7 @@
       if (first === "est" || first === "contient") ops[i.value] = first;
     });
     Object.keys(all).forEach(function (k) { all[k].op = ops[all[k].field]; });
-    var keys = (all[column] ? [column] : ["paquet", "gravite", "cible", "projet"]).filter(function (k) { return all[k] && all[k].op; });
+    var keys = (all[column] ? [column] : ["genre", "paquet", "nature", "machine", "gravite", "cible", "projet"]).filter(function (k) { return all[k] && all[k].op; });
     var box = el("div", { "class": "dg-ctx", role: "menu", "aria-label": "Actions sur la ligne" });
     boost(box);
     keys.forEach(function (k) {
@@ -316,12 +329,23 @@
     if ((sent || "") !== input.value) e.detail.shouldSwap = false;
   });
 
+  // Une référence à valider : son bouton dit combien de lignes sont cochées.
+  function picked() {
+    $$("#grid .ix-bar form[id]").forEach(function (f) {
+      var n = $$('#grid input[form="' + f.id + '"]:checked').length, b = $("button", f);
+      b.textContent = n ? "Valider la sélection (" + n + ")" : "Valider la sélection";
+      b.disabled = !n && $$('#grid input[form="' + f.id + '"]').length > 0;
+    });
+  }
+  doc.addEventListener("change", function (e) { if (e.target.name === "lot") picked(); });
+
   // ---------------------------------------------------------------- démarrage
   function setup() {
     var on = $(".dg-tabs a.on");
     if (on) on.parentElement.scrollLeft = Math.max(0, on.offsetLeft - 24); // la vue allumée reste en vue
     columns();
     views();
+    picked();
   }
   setup();
   // Les lignes montent à la première arrivée seulement : un tri ou un filtre les remplace sans effet.

@@ -52,16 +52,16 @@ func TestExportFindings(t *testing.T) {
 	// La page Failles propose le téléchargement de la liste affichée, filtres compris.
 	_, body, _ = get(t, h, "GET", "/failles?q=lodash&kev=1&priority=haute&relevance=all", nil)
 	for _, want := range []string{
-		`href="/failles/export?format=csv&amp;kev=1&amp;priority=haute&amp;q=lodash&amp;relevance=all"`,
-		`href="/failles/export?format=csv&amp;kev=1&amp;priority=haute&amp;q=lodash&amp;relevance=all&amp;sep=%3B"`,
-		`href="/failles/export?format=json&amp;kev=1`,
+		`href="/failles/export?f=exploitee%3Aest%3Aoui&amp;f=priorite%3Aest%3Aurgent&amp;f=priorite%3Aest%3Ahaute&amp;format=csv&amp;q=lodash&amp;relevance=all"`,
+		`href="/failles/export?f=exploitee%3Aest%3Aoui&amp;f=priorite%3Aest%3Aurgent&amp;f=priorite%3Aest%3Ahaute&amp;format=csv&amp;q=lodash&amp;relevance=all&amp;sep=%3B"`,
+		`href="/failles/export?f=exploitee%3Aest%3Aoui&amp;f=priorite%3Aest%3Aurgent&amp;f=priorite%3Aest%3Ahaute&amp;format=json&amp;q=lodash`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("lien d'export sans les filtres de la page : %s", want)
 		}
 	}
 	// Et le lien suivi exporte bien la liste filtrée.
-	if _, body, _ = get(t, h, "GET", exportURL("", "", filterFrom(url.Values{"q": {"introuvable"}}), "json", "", nil), nil); strings.TrimSpace(body) != "[]" {
+	if _, body, _ = get(t, h, "GET", exportURL("", "", filterFrom(url.Values{"q": {"introuvable"}}), "json", "", nil, false), nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("filtre perdu : %s", body)
 	}
 }

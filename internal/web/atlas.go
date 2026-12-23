@@ -379,7 +379,8 @@ type correctifsData struct {
 	Tab, Version string
 	Plan         store.ActionPlan
 	Ready        []store.Action
-	Now          []actionRow // urgents
+	ReadyRows    []actionRow // les mêmes, en lignes du tableau
+	Now          []actionRow // urgents ; toutes les lignes quand le tableau est trié
 	// Upkeep : l'entretien (voir upkeep), une ligne par geste ; au-delà de upkeepShown lignes,
 	// UpkeepKinds, une par genre. UpkeepN : ses gestes.
 	Upkeep      []actionRow
@@ -398,10 +399,9 @@ type correctifsData struct {
 	DecidedN     int         // gestes décidés (une ligne peut en réunir plusieurs)
 	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
-	Kind         string
 	List         gridView
-	View         string // la partie affichée seule ("" : toutes)
 	Filtered     bool
+	sorted       bool
 	filter       actionFilter
 	views        map[string]int // gestes par partie, avant tout filtre
 	total        int
@@ -427,7 +427,7 @@ var actionKindLabels = map[string]string{
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, actionParams, actionSchema(nil).Parse)
+	canonicalURL(w, r, actionParams, actionSchema(nil).Parse, actionLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -447,6 +447,7 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 	d := newCorrectifs(plan, q)
 	d.scope, d.Tab, d.Version, d.Overview = scopeOf(r), "correctifs", s.Version, ov
 	d.arrange()
+	d.sort(actionSortSchema.ParseSort(q))
 	d.List = actionBar(listQuery(ctx, q, actionParams), d.filter, d.views, d.total, d.Kinds)
 	s.renderCached(w, r, key, "correctifs", "layout", d)
 }
@@ -455,7 +456,7 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 // chargés à la demande repassent par ici, pour retrouver les mêmes lignes.
 func newCorrectifs(plan store.ActionPlan, q url.Values) correctifsData {
 	f := parseActionFilter(q)
-	return correctifsData{Plan: plan, Kind: f.Kind, View: f.View, Filtered: f.active(), filter: f}
+	return correctifsData{Plan: plan, Filtered: f.active(), filter: f, sorted: q.Get(grid.ParamSort) != ""}
 }
 
 // arrange range la page : les parts, l'adresse du détail de chaque ligne, puis les plis par
@@ -465,7 +466,7 @@ func (d *correctifsData) arrange() {
 	p := d.rows(nil)
 	d.Now, d.Upkeep, d.Later, d.Prepare, d.Decided = p.now, p.upkeep, p.later, p.prepare, p.decided
 	base := func(part string) url.Values {
-		v := url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, paramView: {d.View}, "kind": {d.Kind}, "q": {d.filter.Query}}
+		v := url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "q": {d.filter.Query}}
 		for _, r := range d.filter.rules {
 			v.Add(grid.ParamFilter, r.Param())
 		}
@@ -476,8 +477,9 @@ func (d *correctifsData) arrange() {
 	lazyRows(d.Later, base(partLater))
 	lazyRows(d.Prepare, base(partPrepare))
 	lazyRows(d.Decided, base(partDecided))
+	defer d.label() // après les plis, qui prennent eux aussi le nom de leur partie
 	d.UpkeepN, d.LaterN, d.PrepareN = gestes(d.Upkeep), gestes(d.Later), gestes(d.Prepare)
-	if d.Filtered {
+	if d.Filtered || d.sorted {
 		return
 	}
 	if len(d.Upkeep) > upkeepShown {
@@ -488,6 +490,36 @@ func (d *correctifsData) arrange() {
 	lazyKinds(d.PrepareKinds, base(partPrepare))
 	d.Later, d.LaterKinds = foldKinds(d.Later, laterShown)
 	lazyKinds(d.LaterKinds, base(partLater))
+}
+
+// label écrit sur chaque ligne du tableau la partie du plan d'où elle vient.
+func (d *correctifsData) label() {
+	d.ReadyRows = actionRows(d.Ready)
+	part := func(label string, rows []actionRow, kinds []kindGroup) {
+		for i := range rows {
+			rows[i].Part = label
+		}
+		for i := range kinds {
+			kinds[i].Part = label
+		}
+	}
+	part("PR prête", d.ReadyRows, nil)
+	part("Urgent", d.Now, nil)
+	part("Ensuite", d.Later, d.LaterKinds)
+	part("À préparer", d.Prepare, d.PrepareKinds)
+	part("Entretien", d.Upkeep, d.UpkeepKinds)
+	part("Décidé", d.Decided, nil)
+}
+
+// sort range toutes les lignes à faire en un seul ordre : les parties s'y mêlent, la colonne
+// « Partie » les distingue. Les décidés restent à part.
+func (d *correctifsData) sort(order grid.Sort) {
+	if order.Key == "" {
+		return
+	}
+	all := slices.Concat(d.ReadyRows, d.Now, d.Later, d.Prepare, d.Upkeep)
+	d.ReadyRows, d.Later, d.Prepare, d.Upkeep = nil, nil, nil, nil
+	d.Now = actionSortSchema.Apply(all, nil, order)
 }
 
 // gestes compte les gestes de lignes (une ligne peut en réunir plusieurs).
@@ -594,7 +626,9 @@ func (d *correctifsData) sortActions() []store.Action {
 // gain), les étapes au dépliage. Les gestes de même genre et de même titre dans plusieurs
 // projets (« Mettre à jour les dépendances npm de app ») n'en font qu'une.
 type actionRow struct {
-	Title            string // « Réduire l'exposition de 6 cibles… » ; sinon le titre du geste
+	Title string // « Réduire l'exposition de 6 cibles… » ; sinon le titre du geste
+	// Genre : le nom du genre de geste ; Part : la partie du plan (À faire seulement).
+	Genre, Part      string
 	First            store.Action
 	Same             []store.Action // les gestes de la ligne, dans l'ordre du plan
 	Projects         []string
@@ -660,7 +694,11 @@ func actionRows(as []store.Action) []actionRow {
 		if !ok {
 			i = len(out)
 			idx[k] = i
-			out = append(out, actionRow{Title: a.Title, First: a, MinFix: a.Fixes})
+			checks := 0
+			if a.ToCheck {
+				checks = 1
+			}
+			out = append(out, actionRow{Title: a.Title, First: a, MinFix: a.Fixes, Genre: kindLabel(a.Kind, 1, checks)})
 		}
 		r := &out[i]
 		r.Same = append(r.Same, a)

@@ -89,13 +89,24 @@ func TestChipsAndTabs(t *testing.T) {
 	if strings.Contains(chips[0].Remove, "gravite") || !strings.Contains(chips[0].Remove, "score") || strings.Contains(chips[0].Remove, "offset") {
 		t.Errorf("retrait : %s", chips[0].Remove)
 	}
-	tabs := st.Tabs([]Preset{{Label: "Tout", Count: -1}, {Label: "Exploitées", Set: url.Values{"kev": {"1"}}, Count: 3}})
-	if tabs[0].On || !tabs[1].On || tabs[0].Counted || !tabs[1].Counted {
+	// Un preset est un jeu de règles : allumé si toutes sont en place, le plus précis l'emporte.
+	grave := Rule{"gravite", Is, "critique"}
+	presets := []Preset{
+		{Label: "Tout", Count: -1},
+		Rules("Critiques", 3, grave),
+		Rules("Critiques et hautes", 4, grave, Rule{"gravite", Is, "haute"}),
+		Rules("Basses", 0, Rule{"gravite", Is, "basse"}),
+	}
+	tabs := st.Tabs(presets, rules)
+	if tabs[0].On || tabs[1].On || !tabs[2].On || tabs[0].Counted || !tabs[1].Counted {
 		t.Fatalf("onglets : %+v", tabs)
 	}
-	// Changer de vue garde la recherche et le dossier, pas les filtres
-	if tabs[0].Href != "/failles?dossier=a&q=ssl" {
+	// Changer de vue remplace les filtres et garde la recherche et le dossier.
+	if tabs[0].Href != "/failles?dossier=a&kev=1&q=ssl" {
 		t.Errorf("onglet : %s", tabs[0].Href)
+	}
+	if tabs[1].Href != "/failles?dossier=a&f=gravite%3Aest%3Acritique&kev=1&q=ssl" {
+		t.Errorf("onglet : %s", tabs[1].Href)
 	}
 	if got := st.Canonical(rules[:1]); got != "/failles?dossier=a&f=gravite%3Aest%3Acritique&kev=1&q=ssl" {
 		t.Errorf("adresse : %s", got)

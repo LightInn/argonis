@@ -16,7 +16,6 @@ import (
 
 	"github.com/LightInn/argonis/internal/intrusion"
 	"github.com/LightInn/argonis/internal/store"
-	"github.com/LightInn/argonis/internal/web/grid"
 )
 
 type intrusionReason struct{ Check, Label, Reason string }
@@ -93,7 +92,6 @@ type intrusionData struct {
 	Tab      string
 	Version  string
 	Machines []intrusionMachine
-	Closed   bool
 	// Stamp : l'état des passages et des signaux à l'affichage ; app.js relit la page quand
 	// /intrusions/etat en donne un autre (un passage fini, après « Contrôler maintenant »).
 	Stamp string
@@ -110,11 +108,14 @@ type intrusionData struct {
 	// sont contrôlés par aucun Argonis.
 	Unavailable []unavailableGroup
 	PodClusters []podCluster
-	// Vues par état (list_intrusions.go). Total : les machines avant le choix d'une vue.
-	View, ClosedHref string
-	Tabs             []grid.Tab
-	Tiles            []machineTile
-	Total            int
+	// Le tableau des éléments (list_intrusions.go). Total : les machines.
+	List  gridView
+	Lines []*intrusionLine
+	Bars  []validationBar
+	// FleetShown : des lignes de la relecture du parc sont affichées ; FleetWhole : toutes,
+	// le bouton qui les valide peut s'offrir.
+	FleetShown, FleetWhole bool
+	Total                  int
 }
 
 // unavailableGroup : un contrôle indisponible sur plusieurs machines, pour le même motif.
@@ -246,18 +247,18 @@ func humanBytes(n int64) string {
 
 func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	closed := r.URL.Query().Get("closed") == "1"
+	canonicalURL(w, r, intrusionParams, intrusionSchema(time.Now()).Parse, intrusionLegacy)
 	nodes, err := s.Store.IntrusionNodes(ctx, store.ScopeOf(ctx))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	sigs, err := s.signalsByNode(ctx, closed)
+	sigs, err := s.signalsByNode(ctx)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	d := intrusionData{fleetWide: s.remembered(r), Tab: pageIntrusions, Version: s.Version, Closed: closed}
+	d := intrusionData{fleetWide: s.remembered(r), Tab: pageIntrusions, Version: s.Version}
 	guests, err := s.intrusionContext(ctx, &d)
 	if err != nil {
 		s.fail(w, err)
@@ -288,22 +289,21 @@ func (s *Server) intrusionsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.views(r.URL.Query())
+	d.Total = len(d.Machines)
+	d.table(ctx, r.URL.Query(), now)
 	s.render(w, pageIntrusions, "layout", d)
 }
 
-// signalsByNode : les signaux de chaque machine, clos compris si closed, et toujours les règles
-// acceptées en vigueur (closes, montrées à part).
-func (s *Server) signalsByNode(ctx context.Context, closed bool) (map[string][]store.IntrusionSignal, error) {
+// signalsByNode : les signaux de chaque machine, clos compris, et les règles acceptées en
+// vigueur (closes, montrées à part). Le tableau choisit ce qu'il montre.
+func (s *Server) signalsByNode(ctx context.Context) (map[string][]store.IntrusionSignal, error) {
 	all, err := s.Store.IntrusionSignals(ctx, store.ScopeOf(ctx), "", true)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string][]store.IntrusionSignal{}
 	for _, g := range all {
-		if closed || !g.Closed || !g.AcceptedAt.IsZero() {
-			out[g.Node] = append(out[g.Node], g)
-		}
+		out[g.Node] = append(out[g.Node], g)
 	}
 	return out, nil
 }

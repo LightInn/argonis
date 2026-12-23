@@ -37,7 +37,7 @@ func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
 	d.Checked, _ = time.Parse(time.RFC3339, at)
 	d.State, _ = s.Store.Meta(ctx, store.MetaBumpState)
 	d.Message, _ = s.Store.Meta(ctx, store.MetaBumpMessage)
-	canonicalURL(w, r, bumpParams, bumpSchema(nil).Parse)
+	canonicalURL(w, r, bumpParams, bumpSchema(nil).Parse, bumpLegacy)
 	var shown []store.Bump
 	d.List, shown = bumpList(listQuery(ctx, r.URL.Query(), bumpParams), bs)
 	idx := map[string]int{}

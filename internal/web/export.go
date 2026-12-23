@@ -2,16 +2,12 @@ package web
 
 import (
 	"log/slog"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/LightInn/argonis/internal/export"
-	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
 	"github.com/LightInn/argonis/internal/web/grid"
 )
@@ -35,18 +31,21 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	translate(q, findingLegacy) // un lien d'export d'avant garde son sens
 	f := filterFrom(q)
 	f.Offset, f.Limit = 0, export.NoLimit
-	if q.Get("all") == "1" {
-		f.All, f.Dismissed, f.Relevance = true, false, ""
+	everything := q.Get("all") == "1"
+	if everything {
+		f.Relevance = ""
 	}
 	found, err := s.Store.FindingRefs(r.Context(), f)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	// Les règles de la liste (« + Filtre ») : le fichier est ce qu'on voit.
-	if match := findingSchema(nil, time.Now()).Matcher(findingSchema(nil, time.Now()).Parse(q)); match != nil && q.Get("all") != "1" {
+	// Les règles de la liste : le fichier est ce qu'on voit.
+	if !everything {
+		match := findingMatch(findingSchema(nil, time.Now()), q)
 		found = slices.DeleteFunc(found, func(x *store.Finding) bool { return !match(x) })
 	}
 	audit, err := export.LoadAudit(r.Context(), s.Store, found)
@@ -64,38 +63,22 @@ func (s *Server) exportFindings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// exportURL : l'adresse d'export de la liste affichée, avec ses filtres (l'inverse de filterFrom),
-// dossier et étiquette compris : le fichier est la liste qu'on voit, même ouvert ailleurs que
-// dans ce navigateur, sans le cookie du filtre. sep : séparateur du CSV ("" : virgule).
-func exportURL(folder, label string, f store.FindingFilter, format, sep string, rules []string) string {
+// exportURL : l'adresse d'export de la liste affichée, avec ses filtres, dossier et étiquette
+// compris : le fichier est la liste qu'on voit, même ouvert ailleurs que dans ce navigateur,
+// sans le cookie du filtre. sep : séparateur du CSV ("" : virgule).
+func exportURL(folder, label string, f store.FindingFilter, format, sep string, rules []string, everything bool) string {
 	v := scopeValues(folder, label)
 	for _, r := range rules {
 		v.Add(grid.ParamFilter, r)
 	}
 	v.Set("format", format)
-	set := func(k, val string, ok bool) {
-		if ok {
+	for k, val := range map[string]string{"sep": sep, paramTarget: f.TargetID, "q": f.Query} {
+		if val != "" {
 			v.Set(k, val)
 		}
 	}
-	set("sep", sep, sep != "")
-	set("target", f.TargetID, f.TargetID != "")
-	set(paramSeverity, strings.ToLower(f.Severity), f.Severity != "")
-	set("q", f.Query, f.Query != "")
-	set(paramFixable, "1", f.FixableOnly)
-	set(paramFixable, "0", f.WaitingOnly)
-	set(paramKEV, "1", f.KEVOnly)
-	set("priority", f.Priority, f.Priority != "")
-	set("dismissed", "1", f.Dismissed)
-	switch f.Relevance {
-	case relevance.Relevant:
-	case "":
-		v.Set("relevance", periodAll)
-	default:
-		v.Set("relevance", f.Relevance)
-	}
-	if !f.Since.IsZero() {
-		v.Set(paramDays, strconv.Itoa(max(1, int(math.Round(time.Since(f.Since).Hours()/24)))))
+	if everything {
+		v.Set(paramRelevance, periodAll)
 	}
 	return "/failles/export?" + v.Encode()
 }

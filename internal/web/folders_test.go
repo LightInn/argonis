@@ -80,7 +80,7 @@ func TestFolders(t *testing.T) {
 		t.Errorf("l'export suit le dossier : %s", body)
 	}
 	// Le « × » de la puce oublie le dossier et garde les autres filtres.
-	if _, body, _ = get(t, h, "GET", "/failles?q=lodash&kev=1", jar); !strings.Contains(body, `href="/failles?dossier=&amp;kev=1&amp;q=lodash"`) {
+	if _, body, _ = get(t, h, "GET", "/failles?q=lodash&kev=1", jar); !strings.Contains(body, `href="/failles?dossier=&amp;f=exploitee%3Aest%3Aoui&amp;q=lodash"`) {
 		t.Error("le × de la puce doit garder les filtres de la page")
 	}
 	// ?dossier= vide l'oublie.
@@ -123,7 +123,7 @@ func TestFolders(t *testing.T) {
 
 	// Le filtre par étiquette, comme celui par dossier : une puce, un cookie, combinable.
 	_, body, hdr = get(t, h, "GET", "/failles?etiquette=client:x&kev=1", nil)
-	if !strings.Contains(body, "Étiquette <b>client:x</b>") || !strings.Contains(body, `href="/failles?etiquette=&amp;kev=1"`) || !strings.Contains(hdr.Get("Set-Cookie"), "argonis_etiquette=client%3Ax") {
+	if !strings.Contains(body, "Étiquette <b>client:x</b>") || !strings.Contains(body, `href="/failles?etiquette=&amp;f=exploitee%3Aest%3Aoui"`) || !strings.Contains(hdr.Get("Set-Cookie"), "argonis_etiquette=client%3Ax") {
 		t.Error("puce d'étiquette absente ou cookie non posé")
 	}
 	_, body, _ = get(t, h, "GET", "/projets?dossier=&etiquette=client:x", nil)

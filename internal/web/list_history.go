@@ -29,7 +29,7 @@ func (d historyQuery) bar() historyBar {
 	if !d.Day.IsZero() {
 		b.Chips = append(b.Chips, grid.Chip{Field: "Jour", Op: grid.Is, Value: dayLabel(d.Day), Remove: d.With(paramPeriod, "7")})
 	}
-	chip(d.Severity != "", paramSeverity, "Gravité", severityName(d.Severity))
+	chip(d.Severity != "", paramSeverity, labelSeverity, severityName(d.Severity))
 	chip(d.KEV, paramKEV, "Exploitée", labelYes)
 	chip(d.Node != "", paramNode, labelMachine, d.Node)
 	chip(d.Project != "", paramProject, labelProject, d.Project)

@@ -5,40 +5,48 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Intrusions</span></p>
   <h1>{{if .Active}}<em>{{.Active}}</em> {{plural .Active "signal" "signaux"}} à regarder{{else if .Pending}}Référence à valider sur {{.Pending}} {{plural .Pending "machine" "machines"}}{{else if not .Total}}Aucun contrôle pour l'instant{{else if .Unverified}}<em>{{.Unverified}}</em> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}{{else}}Rien d'anormal sur {{.Total}} {{plural .Total "machine" "machines"}}{{end}}</h1>
   <p class="hero-sub">{{if .Total}}{{if .Summary}}<b>{{.Summary}}</b>. {{end}}{{if not .LastAt.IsZero}}Dernier contrôle {{ago .LastAt}}. {{end}}{{if not .Summary}}{{if and .Active .Pending}}Référence à valider sur <b>{{.Pending}}</b> {{plural .Pending "machine" "machines"}}. {{end}}{{if and (or .Active .Pending) .Unverified}}<b>{{.Unverified}}</b> {{plural .Unverified "machine non vérifiée" "machines non vérifiées"}}. {{end}}{{end}}{{else}}Le premier passage démarre peu après l'activation du collecteur.{{end}}</p>
-  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none" data-said="controle">Contrôler maintenant</button>
-    <a class="btn ghost" href="{{.ClosedHref}}">{{if .Closed}}masquer les signaux clos{{else}}afficher les signaux clos{{end}}</a></div>
+  <div class="hero-actions"><button type="button" class="btn secondary" hx-post="/intrusions/check" hx-swap="none" data-said="controle">Contrôler maintenant</button></div>
 </header>
 
-{{if gt .Total 1}}<div class="dg-chrome" hx-boost="true" hx-target="main" hx-select="main" hx-swap="outerHTML show:none">
-<nav class="dg-tabs" aria-label="Vues">{{range .Tabs}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="n">{{.Count}}</span></a>{{end}}</nav>
-</div>
-<nav class="mx" aria-label="Aller à une machine">{{range .Tiles}}<a class="mx-{{.State}}" href="/intrusions#m-{{anchor .Node}}"><b>{{.Node}}</b><span>{{.Label}}</span></a>{{end}}</nav>
-{{end}}
 {{range .Unavailable}}<p class="small muted">Contrôle des {{.Label}} indisponible sur {{.Count}} machines ({{.Names}}) : {{.Reason}}. Les autres contrôles comptent.</p>{{end}}
 {{range .PodClusters}}<p class="small muted">Cluster {{.Cluster}} : {{if eq .Count 1}}le nœud {{.Names}} n'est pas contrôlé{{else}}les nœuds {{.Names}} ne sont pas contrôlés{{end}}. Argonis lit ce cluster depuis un pod, sans accès aux fichiers ni au réseau de ses nœuds. Pour les contrôler, installez Argonis sur la machine qui porte leurs VM (Incus, Proxmox), ou en secondaire sur chaque nœud (documentation : « Détecter une intrusion », « Un cluster k3s dans des VM »).</p>{{end}}
 
-{{range .Machines}}{{if .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
-
-{{with .Fleet}}
-<section class="machine">
-<div class="machine-head"><h2>Références à valider sur {{len .Nodes}} machines</h2></div>
-<p class="small">{{.Expected}} éléments attendus, repliés sous chaque machine ; {{.Review}} à regarder, en {{.Lines}} {{plural .Lines "ligne" "lignes"}} : ce que plusieurs machines ont à l'identique (même élément, même contenu) se relit une fois.</p>
+<div id="grid">
+{{if .Total}}{{template "listbar" .List}}{{end}}
+{{if .FleetShown}}{{with .Fleet}}
+<div class="ix-bar" data-said-home="parc">
+<div class="ix-bar-text"><h2>Références à valider sur {{len .Nodes}} machines</h2>
+<p class="small">{{.Expected}} éléments attendus, repliés sous « D'origine » ; {{.Review}} à regarder, en {{.Lines}} {{plural .Lines "ligne" "lignes"}} : ce que plusieurs machines ont à l'identique (même élément, même contenu) se relit une fois.</p>
 {{range .Nodes}}{{if .Why}}<p class="small err-text">{{.Node}} : non vérifiée, {{.Why}}. Ce qui n'a pas pu être lu n'y est pas : un signal peut manquer tant que la cause reste.</p>{{end}}{{end}}
-{{if .Shared}}<h3>Communs à plusieurs machines</h3>
-<table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th><th>Machines</th></tr></thead><tbody>
-{{range .Shared}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td><td data-label="Machines" class="small">{{.Nodes}}</td></tr>{{end}}
-</tbody></table>{{end}}
-{{range .Own}}<h3>Propre à {{.Node}}{{if .Unverified}} <span class="chip-s t-moy">non vérifiée</span>{{end}}</h3>
-<table class="stack"><thead><tr><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Rows}}<tr><td data-label="Élément">{{.Title}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
-</tbody></table>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" class="inline gap-top" data-said="parc">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
-<p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p>
-</section>
+<p class="small muted">Valider dit que tout cela est normal sur chacune ; ensuite, chaque ajout, modification ou retrait est signalé. Si une liste a changé depuis l'affichage, rien n'est validé et la page se relit.</p></div>
+{{if $.FleetWhole}}<form hx-post="/intrusions/validate" hx-swap="none" data-said="parc">{{range .Nodes}}<input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="digest" value="{{.Digest}}">{{end}}<button type="submit" class="btn">Valider les références des {{len .Nodes}} machines</button></form>
+{{else}}<p class="small muted">La liste est filtrée : <a href="/intrusions?f=nature%3Aest%3Avalider">affichez toutes les références</a> pour les valider.</p>{{end}}
+</div>
+{{end}}{{end}}
+{{range .Bars}}
+<div class="ix-bar" data-said-home="m:{{.Node}}">
+<div class="ix-bar-text"><h2>{{.Node}}</h2>
+<p class="small">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{.InSingles}} {{plural .InSingles "élément" "éléments"}} à regarder un par un{{end}}</p>
+{{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut manquer ce qui n'a pas pu être lu, tant que la cause reste.</p>{{end}}
+<p class="small muted">Ce qui n'est pas coché attend sans empêcher la surveillance : s'il change, un signal le dit. Ce qui est validé ne signale plus qu'un ajout, une modification ou un retrait.</p></div>
+<form id="{{.Form}}" hx-post="/intrusions/validate" hx-swap="none" data-said="m:{{.Node}}"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1"><button type="submit" class="btn">Valider la sélection</button></form>
+</div>
 {{end}}
+{{if .Lines}}
+<div class="flist t-ix">{{template "listhead" .List}}
+{{range .Lines}}{{template "ix-line" .}}{{end}}
+</div>
+{{else if .Total}}<div class="dg-empty">{{if .List.Bar.Clear}}<p class="empty">Aucun élément ne correspond.</p><p><a class="btn secondary" href="/intrusions">Effacer les filtres</a></p>{{else}}<p class="empty">Rien à traiter. Les signaux et les références à valider apparaîtront ici.</p><p><a class="btn secondary" href="/intrusions?tout=1">Tout voir</a></p>{{end}}</div>{{end}}
+</div>
 
-{{range .Machines}}{{if not .Active}}{{template "intrusion-machine" .}}{{end}}{{end}}
-{{if and .Total (not .Machines)}}<div class="dg-empty"><p class="empty">Aucune machine dans cette vue.</p><p><a class="btn secondary" href="/intrusions">Voir toutes les machines</a></p></div>{{end}}
+{{if .Machines}}
+<h2 class="section">Machines <span class="cap">dernier passage et état de chacune</span></h2>
+<div class="flist t-nodes">
+<div class="frow-head" aria-hidden="true"><span class="c-element">Machine</span><span class="c-etat">État</span><span class="c-depuis">Contrôlée</span></div>
+{{range .Machines}}{{if .Active}}{{template "ix-node" .}}{{end}}{{end}}
+{{range .Machines}}{{if not .Active}}{{template "ix-node" .}}{{end}}{{end}}
+</div>
+{{end}}
 
 <details class="small card gap-top" id="limites"><summary>Comment fonctionne ce contrôle, et ce qu'il ne voit pas</summary>
 <p class="muted">Au moins une fois par 24 h, à l'heure creuse, chaque machine est relue : une machine et un fichier à la fois, à priorité minimale, sans parcourir les disques. Le premier passage dresse la référence. Ce qui est démontrablement d'origine est replié, avec sa provenance : fichier d'un paquet non modifié, compte système sans shell ni mot de passe, fichier écrit par pam-auth-update, cloud-init, Coolify ou le script de k3s sous sa forme exacte. Le reste est à regarder. Une mise à jour de paquets ne produit aucun signal ; ce que vous ajoutez en produit un. Les connexions SSH sont lues dans le journal d'authentification ou, à défaut, dans le journal de systemd.</p>
@@ -52,76 +60,61 @@
 <p class="muted">Un contrôle qui n'a pas pu lire ses fichiers est « impossible », et la machine n'est jamais déclarée saine. Un contrôle « indisponible ici » (la machine n'a rien à lire, par exemple aucun journal) est signalé tel quel. Dans le doute, un élément de la référence est à regarder.</p></details>
 {{end}}
 
-{{define "intrusion-machine"}}
-<section class="machine" id="m-{{anchor .Node}}" data-said-home="m:{{.Node}}">
-<div class="machine-head"><h2>{{.Node}}</h2>{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">{{if .Monitored}}surveillée, {{if .ToRead}}{{.ToRead}}{{else}}{{.Pending}}{{end}} à relire{{else}}référence à valider{{end}}</span>{{end}}</div>
-<p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if and .LastRun.Incomplete (or (not .LastRun.OK) .Stale .Impossibles)}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else if .Uncontrolled}}Non contrôlée : {{.Uncontrolled}}.{{else}}Jamais contrôlée.{{end}}
-  {{range .Unavailables}}{{if eq .Check "connexions-ssh"}}Les connexions SSH ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{else}}Contrôle des {{.Label}} indisponible ici : {{.Reason}}. Les autres contrôles comptent.{{end}}{{end}}</p>
-{{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
-{{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
-
-{{if .Signals}}
-<h3 class="machine-sub">Signaux</h3>
-<table class="stack">
-<thead><tr><th>Gravité</th><th>Constat</th><th>Depuis</th><th>Suivi</th></tr></thead>
-<tbody>
-{{range .Signals}}
-<tr id="s-{{.ID}}"{{if .Closed}} class="muted"{{end}}>
-  <td data-label="Gravité"><span class="chip-s {{if eq .Severity "critique"}}t-crit{{else if eq .Severity "haute"}}t-haute{{else if eq .Severity "moyenne"}}t-moy{{else}}t-basse{{end}}">{{.Severity}}</span></td>
-  <td data-label="Constat">{{.Title}}{{if .Closed}} <span class="muted small">(clos)</span>{{end}}
+{{define "ix-line"}}
+<div class="ix-line{{if eq .Severity "critique"}} prio-urgent{{else if eq .Severity "haute"}} prio-haute{{end}}">
+<span class="ix-pick">{{if .Pick}}<label><input type="checkbox" name="lot" value="{{.Pick}}"{{if .Checked}} checked{{end}} form="{{.Form}}" aria-label="Valider : {{.Title}}"></label>{{end}}</span>
+<details class="frow ix-row"{{with .Signal}} id="s-{{.ID}}"{{end}}{{with .Accepted}} id="s-{{.ID}}"{{end}}>
+<summary data-machine="{{.Node}}" data-nature="{{.Nature}}" data-gravite="{{.Severity}}">
+<span class="c-element">{{if .Own}}Propre à {{.Node}}{{if .Unverified}} <span class="chip-s t-moy">non vérifiée</span>{{end}} : {{end}}<b>{{.Title}}</b>{{with .Review}}{{if gt .Count 1}} <span class="muted small">({{.Count}})</span>{{end}}{{end}}</span>
+<span class="c-machine">{{.Node}}</span>
+<span class="c-nature">{{.NatureLabel}}{{with .Signal}}{{if ne .Status "open"}} · {{.StatusLabel}}{{end}}{{end}}</span>
+<span class="c-gravite">{{if .Severity}}<span class="chip-s {{if eq .Severity "critique"}}t-crit{{else if eq .Severity "haute"}}t-haute{{else if eq .Severity "moyenne"}}t-moy{{else}}t-basse{{end}}">{{.Severity}}</span>{{end}}</span>
+<span class="c-depuis">{{if not .Since.IsZero}}{{ago .Since}}{{end}}</span>
+</summary>
+<div class="ix-body">
+{{with .Signal}}
     <div class="muted small">{{if eq .Change "modified"}}{{.Before}} → {{.After}}{{else if eq .Change "added"}}{{or .After .Detail}}{{else if eq .Change "removed"}}{{or .Before .Detail}}{{else}}{{.Detail}}{{end}}{{if .Package}} · paquet {{.Package}}{{end}}{{with .Program}} · programme {{.}}{{end}}</div>
     {{if not .Closed}}{{with .Verify}}<div class="small"><span class="muted">vérifier :</span> <code>{{.}}</code></div>{{end}}
     {{if .Mine}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="hidden" name="note" value="c'est moi">{{with .Also}}<label class="small"><input type="checkbox" name="everywhere" value="1" checked> aussi sur {{.}} (même élément)</label> {{end}}<button type="submit" class="btn secondary">{{.Mine}}</button></form>{{else}}<form hx-post="/intrusions/triage" hx-swap="none" class="inline gap-top" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="accepted"><input type="text" name="note" maxlength="500" aria-label="Pourquoi c'est voulu" placeholder="pourquoi ? (obligatoire)" required> {{with .Also}}<label class="small"><input type="checkbox" name="everywhere" value="1" checked> aussi sur {{.}} (même élément)</label> {{end}}<button type="submit" class="btn secondary">C'est voulu : l'accepter</button></form><p class="small muted">Règle absolue : si c'est voulu, dites pourquoi. L'élément entre dans la référence et ne signale plus que s'il change.</p>{{end}}
     <details class="small"><summary>Ce n'est pas moi : que faire</summary>
     <ol>{{range .NotMe}}<li>{{.}}</li>{{end}}</ol>
-    <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}</td>
-  <td data-label="Depuis" class="small nowrap">{{ago .FirstSeen}}</td>
-  <td data-label="Suivi" class="small">{{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}
+    <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="in_progress"><input type="hidden" name="note" value="ce n'est pas moi : en cours de traitement"><button type="submit" class="plain">Je m'en occupe</button></form></details>{{end}}<p class="small">Suivi : {{.StatusLabel}}{{if .StatusNote}} : {{.StatusNote}}{{end}}</p>
     {{if not .Closed}}<details><summary>changer</summary><form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="s:{{.ID}}">
       <input type="hidden" name="id" value="{{.ID}}">
       <select name="status" aria-label="Nouveau suivi" required><option value="" selected disabled>choisir</option>{{if ne .Status "in_progress"}}<option value="in_progress">en cours</option>{{end}}{{if not .Mine}}<option value="accepted">risque accepté</option>{{end}}<option value="false_positive">faux positif</option>{{if ne .Status "open"}}<option value="open">rouvrir</option>{{end}}</select>
       <input type="text" name="note" maxlength="500" aria-label="Justification"{{if eq .Change "rule"}} placeholder="pourquoi ? (obligatoire)" required{{else}} placeholder="pourquoi ?"{{end}}>
-      <button type="submit" class="plain">enregistrer</button></form></details>{{end}}</td>
-</tr>
+      <button type="submit" class="plain">enregistrer</button></form></details>{{end}}
 {{end}}
-</tbody></table>
-{{end}}
-
-{{if .Accepted}}<details class="small gap-top"><summary>{{len .Accepted}} {{plural (len .Accepted) "élément accepté" "éléments acceptés"}} avec justification</summary>
-<table class="stack"><thead><tr><th>Élément</th><th>Pourquoi</th><th>Décision</th></tr></thead><tbody>
-{{range .Accepted}}<tr id="s-{{.ID}}"><td data-label="Élément">{{.Title}}<div class="muted">{{.Detail}}</div></td><td data-label="Pourquoi">{{.StatusNote}}</td><td data-label="Décision">{{.StatusLabel}} {{ago .AcceptedAt}}{{with .DecidedBy}}, {{.}}{{end}}
-  <form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="m:{{.Node}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="open"><button type="submit" class="plain">Retirer de la référence</button></form></td></tr>{{end}}
-</tbody></table><p class="muted">Un élément accepté redevient un signal s'il change ou s'il revient après avoir disparu.</p></details>{{end}}
-
-{{if and .Baseline (not .Validated)}}
-{{if .InFleet}}<p class="small">Référence à valider avec les autres machines, plus haut : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder.</p>
-{{if .Expected}}<details class="small"><summary>{{len .Expected}} {{plural (len .Expected) "élément d'origine" "éléments d'origine"}}, repliés</summary>
-<div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
-{{range .Expected}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
-</tbody></table></div></details>{{end}}
-{{else if .Entries}}
-<h3 class="machine-sub">{{if .Lots}}{{.InLots}} {{plural .InLots "élément" "éléments"}} en {{len .Lots}} {{plural (len .Lots) "lot" "lots"}}, à valider d'un clic{{if .Singles}} ; {{end}}{{end}}{{if .Singles}}{{.InSingles}} {{plural .InSingles "élément" "éléments"}} à regarder un par un{{end}}</h3>
-{{if .Monitored}}<p class="small">Surveillée : ce qui attend encore signale s'il change.</p>{{else if .Unverified}}<p class="small muted">La liste peut manquer ce qui n'a pas pu être lu, tant que la cause reste.</p>{{end}}
-<form hx-post="/intrusions/validate" hx-swap="none" data-said="m:{{.Node}}"><input type="hidden" name="node" value="{{.Node}}"><input type="hidden" name="lots" value="1">
-{{if .Lots}}<table class="stack"><thead><tr><th>Valider</th><th>Lot</th><th>Ce qu'il contient</th></tr></thead><tbody>
-{{range .Lots}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" checked aria-label="Valider : {{.Title}}"></td><td data-label="Lot">{{.Title}}</td><td data-label="Ce qu'il contient" class="small">{{if eq .ID "origine"}}<details><summary>{{.Contains}}</summary><div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
+{{with .Accepted}}<p class="small muted">{{.Detail}}</p><p class="small">{{.StatusNote}}</p><p class="small muted">{{.StatusLabel}} {{ago .AcceptedAt}}{{with .DecidedBy}}, {{.}}{{end}}. Un élément accepté redevient un signal s'il change ou s'il revient après avoir disparu.</p>
+<form hx-post="/intrusions/triage" hx-swap="none" class="inline" data-said="m:{{.Node}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="status" value="open"><button type="submit" class="plain">Retirer de la référence</button></form>{{end}}
+{{with .Lot}}{{if eq .ID "origine"}}<p class="small">{{.Contains}}</p><div class="scroll"><table class="stack"><thead><tr><th>Élément</th><th>Pourquoi il est attendu</th></tr></thead><tbody>
 {{range .Entries}}<tr><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi il est attendu" class="muted">{{.Reason}}</td></tr>{{end}}
-</tbody></table></div></details>{{else}}{{.Contains}}{{with .Command}}<div class="muted">vérifier : <code>{{.}}</code></div>{{end}}{{end}}</td></tr>{{end}}
-</tbody></table>{{end}}
-{{if .Singles}}{{if .Lots}}<h4>À regarder un par un</h4>{{end}}{{/* sans lot, le titre au-dessus le dit déjà */}}
-<table class="stack"><thead><tr><th>Valider</th><th>Élément</th><th>Pourquoi le regarder</th></tr></thead><tbody>
-{{range .Singles}}<tr><td data-label="Valider"><input type="checkbox" name="lot" value="{{.Digest}}:{{.ID}}" aria-label="Valider : {{.Title}}"></td><td data-label="Élément">{{.Title}}</td><td data-label="Pourquoi le regarder" class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}{{with .Program}}<div>Programme : {{.}}</div>{{end}}{{with .Hint}}<div class="muted">Si ce n&#39;est pas vous : {{.}}.</div>{{end}}</td></tr>{{end}}
-</tbody></table>{{end}}
-<button type="submit" class="btn gap-top">Valider la sélection</button></form>
-<p class="small muted">Ce qui n'est pas coché attend sans empêcher la surveillance : s'il change, un signal le dit. Ce qui est validé ne signale plus qu'un ajout, une modification ou un retrait.</p>
-{{else}}<p class="small muted">Rien à relire pour l'instant{{if .Unverified}}, dans ce qui a pu être lu{{end}}.</p>
-{{end}}
+</tbody></table></div>{{else}}<p class="small">{{.Contains}}</p>{{with .Command}}<p class="small"><span class="muted">vérifier :</span> <code>{{.}}</code></p>{{end}}{{end}}{{end}}
+{{with .Single}}<p class="small">{{if .Contains}}{{.Contains}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</p>{{with .Program}}<p class="small">Programme : {{.}}</p>{{end}}{{with .Hint}}<p class="small muted">Si ce n&#39;est pas vous : {{.}}.</p>{{end}}{{end}}
+{{with .Review}}<p class="small">{{if .Reason}}{{.Reason}}{{else}}<span class="muted">origine non vérifiée</span>{{end}}</p>{{with .Program}}<p class="small">Programme : {{.}}</p>{{end}}{{with .Hint}}<p class="small muted">Si ce n&#39;est pas vous : {{.}}.</p>{{end}}{{end}}
+{{with .Expected}}<p class="small muted">{{.Reason}}</p>{{end}}
+</div>
+</details>
+</div>
 {{end}}
 
-{{if .LastRun}}<details class="small gap-top"><summary>Détail du dernier passage</summary>
-<p class="muted">{{.Cost}}.{{if and .LastRun.OK .LastRun.Message}} {{.LastRun.Message}}.{{end}}</p>
-{{if .LastRun.Skipped}}<p class="muted">Non faits ce passage, repris au suivant : {{range $i, $c := .LastRun.Skipped}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.</p>{{end}}
-{{range .Unavailables}}<p class="muted">Indisponible : <code>{{.Check}}</code> — {{.Reason}}</p>{{end}}
-</details>{{end}}
-</section>
+{{define "ix-node"}}
+<details class="frow ix-node" id="m-{{anchor .Node}}" data-said-home="m:{{.Node}}"{{if .Unverified}} open{{end}}>
+<summary>
+<span class="c-element"><b>{{.Node}}</b></span>
+<span class="c-etat">{{if .Active}}<span class="chip-s t-crit">{{.Active}} {{plural .Active "signal" "signaux"}}</span>{{end}}{{if .Unverified}}<span class="chip-s t-moy">non vérifiée</span>{{if and .LastRun .LastRun.OK (not .Stale) (not .Impossibles)}}<span class="small muted">{{.Why}}</span>{{end}}{{else if .Clean}}<span class="chip-s t-basse">rien d'anormal</span>{{end}}{{if and .Baseline (not .Validated)}}<span class="chip-s t-blue">{{if .Monitored}}surveillée, {{if .ToRead}}{{.ToRead}}{{else}}{{.Pending}}{{end}} à relire{{else}}référence à valider{{end}}</span>{{end}}</span>
+<span class="c-depuis">{{if .LastRun}}{{ago .LastRun.FinishedAt}}{{else}}jamais{{end}}</span>
+</summary>
+<div class="ix-body">
+<p class="small muted">{{if .LastRun}}Contrôlée {{ago .LastRun.FinishedAt}}{{if and .LastRun.Incomplete (or (not .LastRun.OK) .Stale .Impossibles)}}, passage incomplet{{end}}.{{if .Stale}} C'est trop ancien pour la dire saine.{{end}}{{else if .Uncontrolled}}Non contrôlée : {{.Uncontrolled}}.{{else}}Jamais contrôlée.{{end}}
+  {{range .Unavailables}}{{if eq .Check "connexions-ssh"}}Les connexions SSH ne sont pas suivies : cette machine n'en garde aucun journal. Ce contrôle est indisponible ici, les autres comptent.{{else}}Contrôle des {{.Label}} indisponible ici : {{.Reason}}. Les autres contrôles comptent.{{end}}{{end}}</p>
+{{if .LastRun}}{{if not .LastRun.OK}}<p class="err-text small">{{.LastRun.Message}}</p>{{end}}
+{{range .Impossibles}}<p class="err-text small">Contrôle des {{.Label}} impossible : {{.Reason}}</p>{{end}}{{end}}
+{{if .Accepted}}<p class="small">{{len .Accepted}} <a href="/intrusions?f=nature%3Aest%3Aaccepte">{{plural (len .Accepted) "élément accepté" "éléments acceptés"}} avec justification</a>.</p>{{end}}
+{{if and .Baseline (not .Validated)}}{{if .InFleet}}<p class="small">Référence à valider avec les autres machines, plus haut : {{len .Expected}} {{plural (len .Expected) "élément attendu" "éléments attendus"}}, {{len .Review}} à regarder.</p>{{else if not .Entries}}<p class="small muted">Rien à relire pour l'instant{{if .Unverified}}, dans ce qui a pu être lu{{end}}.</p>{{end}}{{end}}
+{{if .LastRun}}<p class="small muted">{{.Cost}}.{{if and .LastRun.OK .LastRun.Message}} {{.LastRun.Message}}.{{end}}</p>
+{{if .LastRun.Skipped}}<p class="small muted">Non faits ce passage, repris au suivant : {{range $i, $c := .LastRun.Skipped}}{{if $i}}, {{end}}<code>{{$c}}</code>{{end}}.</p>{{end}}{{end}}
+<p class="small"><a href="/intrusions?f=machine%3Acontient%3A{{.Node}}&amp;tout=1">Voir ses éléments</a></p>
+</div>
+</details>
 {{end}}

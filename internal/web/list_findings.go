@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,15 +34,17 @@ const (
 	fieldVulns   = "failles"
 	fieldCrit    = "critiques"
 
-	labelAll     = "Tout"
-	labelMachine = "Machine"
-	labelProject = "Projet"
-	labelTarget  = "Cible"
-	labelPackage = "Paquet"
-	labelKind    = "Genre"
-	labelTodo    = "Gestes"
-	labelVulns   = "Failles"
-	labelCrit    = "Critiques"
+	labelAll      = "Tout"
+	labelMachine  = "Machine"
+	labelSeverity = "Gravité"
+	pathFailles   = "/failles"
+	labelProject  = "Projet"
+	labelTarget   = "Cible"
+	labelPackage  = "Paquet"
+	labelKind     = "Genre"
+	labelTodo     = "Gestes"
+	labelVulns    = "Failles"
+	labelCrit     = "Critiques"
 )
 
 // Valeurs des champs oui/non.
@@ -55,13 +58,18 @@ const (
 
 // Les champs de la liste des constats (paramètres f et tri de l'adresse).
 const (
-	colVuln     = "faille"
-	colPackage  = "paquet"
-	colTarget   = "cible"
-	colSeverity = "gravite"
-	colPriority = "priorite"
-	colFix      = "correctif"
-	colAge      = "age"
+	colVuln      = "faille"
+	colPackage   = "paquet"
+	colTarget    = "cible"
+	colSeverity  = "gravite"
+	colPriority  = "priorite"
+	colFix       = "correctif"
+	colAge       = "age"
+	colExploited = "exploitee"
+	colTracking  = "suivi"
+	// colRelevance : la pertinence ; colDismissed : écartée par vous.
+	colRelevance = "pertinence"
+	colDismissed = "ecartee"
 )
 
 func yesNo(b bool) string {
@@ -143,9 +151,18 @@ func flawFields() grid.Schema[*store.Finding] {
 	}
 	return grid.Schema[*store.Finding]{
 		{
-			Key: colSeverity, Label: "Gravité", Kind: grid.Enum, Num: severityWeight,
-			Text:    func(f *store.Finding) string { return strings.ToLower(f.Severity) },
+			Key: colSeverity, Label: labelSeverity, Kind: grid.Enum, Num: severityWeight,
+			Text:    func(f *store.Finding) string { return severityKey(f.Severity) },
 			Choices: fixedChoices("critical", "Critique", "high", "Haute", "medium", "Moyenne", "low", "Basse", "unknown", "Inconnue"),
+		},
+		{
+			Key: colRelevance, Label: "Pertinence", Kind: grid.Enum,
+			Choices: fixedChoices(relevance.Relevant, "Me concerne", relevance.Unlikely, "Peu probable", relevance.Unused, "Non utilisé"),
+			Text:    func(f *store.Finding) string { return f.Relevance },
+		},
+		{
+			Key: colDismissed, Label: "Écartée par vous", Kind: grid.Enum, Choices: yesNoChoices,
+			Text: func(f *store.Finding) string { return yesNo(f.Dismissed()) },
 		},
 		{
 			Key: colPriority, Label: "Priorité", Kind: grid.Enum,
@@ -165,7 +182,7 @@ func flawFields() grid.Schema[*store.Finding] {
 			Text: func(f *store.Finding) string { return yesNo(f.Fixed != "") },
 		},
 		{
-			Key: "exploitee", Label: "Exploitée en vrai", Kind: grid.Enum, Choices: yesNoChoices,
+			Key: colExploited, Label: "Exploitée en vrai", Kind: grid.Enum, Choices: yesNoChoices,
 			Text: func(f *store.Finding) string { return yesNo(f.KEV) },
 		},
 		{
@@ -173,7 +190,7 @@ func flawFields() grid.Schema[*store.Finding] {
 			Text: func(f *store.Finding) string { return f.Impact },
 		},
 		{
-			Key: "suivi", Label: "Suivi", Kind: grid.Enum, Choices: statuses,
+			Key: colTracking, Label: "Suivi", Kind: grid.Enum, Choices: statuses,
 			Text: func(f *store.Finding) string {
 				if f.Status == "" {
 					return store.StatusOpen
@@ -222,20 +239,27 @@ const (
 	presetCount
 )
 
-var findingPresets = [presetCount]struct {
-	label string
-	set   url.Values
-}{
-	presetMine:      {"Me concernent", nil},
-	presetUrgent:    {"Urgentes", url.Values{"priority": {store.PriorityUrgent}}},
-	presetExploited: {"Exploitées", url.Values{paramKEV: {"1"}}},
-	presetNew:       {"Nouvelles", url.Values{paramDays: {"7"}}},
-	presetFix:       {"Avec correctif", url.Values{paramFixable: {"1"}}},
-	presetWaiting:   {"Sans correctif", url.Values{paramFixable: {"0"}}},
-	presetDismissed: {"Écartées", url.Values{"dismissed": {"1"}}},
-	presetNoise:     {"Bruit", url.Values{paramRelevance: {paramNoise}}},
-	presetAll:       {labelAll, url.Values{paramRelevance: {periodAll}}},
-}
+// findingPresets : chaque preset est un jeu de règles. Sans règle de pertinence, la liste ne
+// montre que ce qui vous concerne : cette règle est alors implicite (findingRules), et se voit.
+var findingPresets = func() (out [presetCount]grid.Preset) {
+	is := func(field, value string) grid.Rule { return grid.Rule{Field: field, Op: grid.Is, Value: value} }
+	mine := is(colRelevance, relevance.Relevant)
+	with := func(label string, rules ...grid.Rule) grid.Preset {
+		p := grid.Rules(label, 0, rules...)
+		p.Match = append([]grid.Rule{mine}, p.Match...)
+		return p
+	}
+	out[presetMine] = with("Me concernent")
+	out[presetUrgent] = with("Urgentes", is(colPriority, store.PriorityUrgent))
+	out[presetExploited] = with("Exploitées", is(colExploited, yes))
+	out[presetNew] = with("Nouvelles", grid.Rule{Field: colAge, Op: grid.Max, Value: strconv.Itoa(focusDays)})
+	out[presetFix] = with("Avec correctif", is(colFix, yes))
+	out[presetWaiting] = with("Sans correctif", is(colFix, no))
+	out[presetDismissed] = with("Écartées", is(colDismissed, yes))
+	out[presetNoise] = grid.Rules("Bruit", 0, is(colRelevance, relevance.Unlikely), is(colRelevance, relevance.Unused))
+	out[presetAll] = grid.Preset{Label: labelAll, Set: url.Values{paramRelevance: {periodAll}}}
+	return out
+}()
 
 // presetBits : les presets où tombe un constat. Le reflet exact du filtre du store
 // (TestPresetCounts le vérifie).
@@ -325,17 +349,114 @@ var findingColumns = []grid.Column{
 	{Key: "faille", Label: "Faille", Field: colVuln},
 	{Key: "paquet", Label: labelPackage, Field: colPackage},
 	{Key: "ou", Label: "Où", Field: colTarget},
-	{Key: "gravite", Label: "Gravité", Field: colSeverity},
+	{Key: colSeverity, Label: labelSeverity, Field: colSeverity},
 	{Key: "priorite", Label: "Priorité", Field: colPriority},
 	{Key: "correctif", Label: "Correctif", Field: colFix},
 	{Key: "vue", Label: "Vue", Field: colAge},
 }
 
 // findingParams : les paramètres que la liste des constats recopie dans ses liens.
-var findingParams = []string{"q", paramSeverity, "priority", paramKEV, paramDays, paramFixable, "dismissed", paramRelevance, "fold", grid.ParamFilter, grid.ParamSort}
+var findingParams = []string{"q", paramRelevance, "fold", grid.ParamFilter, grid.ParamSort}
 
 // failleParams : la page Failles garde en plus la cible d'une adresse ancienne.
 var failleParams = append(slices.Clone(findingParams), paramTarget)
+
+// findingLegacy : les anciens paramètres (liens des alertes, favoris d'avant), dits en règles.
+var findingLegacy = legacy{
+	paramSeverity: func(v string) []grid.Rule {
+		if osv.SeverityRank(strings.ToUpper(v)) >= len(osv.Severities) {
+			return nil
+		}
+		return []grid.Rule{{Field: colSeverity, Op: grid.Is, Value: strings.ToLower(v)}}
+	},
+	// « à partir de ce niveau » : le niveau et ceux au-dessus
+	"priority": func(v string) []grid.Rule {
+		var out []grid.Rule
+		for _, level := range []string{store.PriorityUrgent, store.PriorityHigh, store.PriorityMedium} {
+			out = append(out, grid.Rule{Field: colPriority, Op: grid.Is, Value: level})
+			if level == v {
+				return out
+			}
+		}
+		return nil
+	},
+	paramKEV: flagRule(colExploited, yes),
+	paramDays: func(v string) []grid.Rule {
+		if d, err := strconv.Atoi(v); err != nil || d <= 0 || d > 365 {
+			return nil
+		}
+		return []grid.Rule{{Field: colAge, Op: grid.Max, Value: v}}
+	},
+	paramFixable: func(v string) []grid.Rule {
+		switch v {
+		case "1":
+			return []grid.Rule{{Field: colFix, Op: grid.Is, Value: yes}}
+		case "0":
+			return []grid.Rule{{Field: colFix, Op: grid.Is, Value: no}}
+		}
+		return nil
+	},
+	"dismissed": flagRule(colDismissed, yes),
+	// « all » reste un paramètre : c'est lui qui retire la restriction implicite.
+	paramRelevance: func(v string) []grid.Rule {
+		var values []string
+		switch v {
+		case paramNoise:
+			values = []string{relevance.Unlikely, relevance.Unused}
+		case relevance.Unlikely, relevance.Unused, relevance.Relevant:
+			values = []string{v}
+		}
+		out := make([]grid.Rule, 0, len(values))
+		for _, value := range values {
+			out = append(out, grid.Rule{Field: colRelevance, Op: grid.Is, Value: value})
+		}
+		return out
+	},
+}
+
+func hasRule(rules []grid.Rule, field string) bool {
+	return slices.ContainsFunc(rules, func(r grid.Rule) bool { return r.Field == field })
+}
+
+// findingRules : les règles actives d'une liste de constats, l'implicite comprise : sans règle
+// de pertinence (ni relevance=all), seules les failles qui vous concernent sont listées.
+func findingRules(schema grid.Schema[*store.Finding], q url.Values) []grid.Rule {
+	rules := schema.Parse(q)
+	if q.Get(paramRelevance) != periodAll && !hasRule(rules, colRelevance) {
+		rules = append([]grid.Rule{{Field: colRelevance, Op: grid.Is, Value: relevance.Relevant}}, rules...)
+	}
+	return rules
+}
+
+// findingMatch : le filtre de la liste. Les failles que vous avez écartées restent de côté tant
+// qu'aucune règle ne les demande (elles se comptent sous la liste).
+func findingMatch(schema grid.Schema[*store.Finding], q url.Values) func(*store.Finding) bool {
+	rules := findingRules(schema, q)
+	asked := slices.ContainsFunc(rules, func(r grid.Rule) bool {
+		return r.Field == colDismissed || r.Field == colTracking && r.Op == grid.Is &&
+			(r.Value == store.StatusAccepted || r.Value == store.StatusFalsePositive || r.Value == store.StatusPostponed)
+	})
+	if !asked {
+		rules = append(rules, grid.Rule{Field: colDismissed, Op: grid.Is, Value: no})
+	}
+	return schema.Matcher(rules)
+}
+
+// noiseOnly : les règles ne demandent que du bruit ; la liste le range alors par paquet, avec
+// ses raisons.
+func noiseOnly(rules []grid.Rule) bool {
+	only := false
+	for _, r := range rules {
+		if r.Field != colRelevance {
+			continue
+		}
+		if r.Op != grid.Is || r.Value == relevance.Relevant {
+			return false
+		}
+		only = true
+	}
+	return only
+}
 
 // listQuery : de l'adresse, les seuls paramètres de la liste, plus le dossier et l'étiquette
 // que le serveur applique. Rien d'autre n'est recopié dans la page : une adresse forgée n'y
@@ -357,64 +478,57 @@ func listQuery(ctx context.Context, q url.Values, params []string) url.Values {
 func findingView(path string, q url.Values, f store.FindingFilter, facets *findingFacets, sev sevCounts, now time.Time) gridView {
 	st := grid.State{Path: path, Query: q}
 	schema := findingSchema(facets, now)
-	rules := schema.Parse(q)
-	presets := make([]grid.Preset, presetCount)
-	for i, p := range findingPresets {
-		presets[i] = grid.Preset{Label: p.label, Set: p.set, Count: facets.counts[i]}
+	rules := findingRules(schema, q)
+	presets := slices.Clone(findingPresets[:])
+	for i := range presets {
+		presets[i].Count = facets.counts[i]
 	}
-	tabs := st.Tabs(presets)
-	var lit url.Values // les paramètres que l'onglet allumé dit déjà
-	if i := slices.IndexFunc(tabs, func(t grid.Tab) bool { return t.On }); i >= 0 {
-		lit = findingPresets[i].set
+	chips := schema.Chips(st, rules)
+	for i := range chips {
+		if chips[i].Key != colRelevance {
+			continue
+		}
+		// retirer la pertinence, c'est demander tout : l'implicite ne doit pas revenir
+		rest := url.Values{paramRelevance: {periodAll}}
+		for _, r := range rules {
+			if r.Field != colRelevance {
+				rest.Add(grid.ParamFilter, r.Param())
+			}
+		}
+		chips[i].Remove = st.Href(rest, grid.ParamFilter, paramRelevance)
 	}
-	extra, shown := addressChips(st, f, lit, now)
-	chips := append(schema.Chips(st, rules), extra...)
+	if f.TargetID != "" && path == pathFailles {
+		chips = append(chips, grid.Chip{Field: labelTarget, Op: "est", Value: f.TargetID, Remove: st.Href(nil, paramTarget)})
+	}
 	bar := grid.Bar{
 		Path:  path,
-		Tabs:  tabs,
+		Tabs:  st.Tabs(presets, rules, paramRelevance),
 		Chips: chips,
 		Menus: schema.Menus(st, rules),
 		Query: f.Query,
 		Keep:  st.Hidden("q"),
 	}
-	if len(chips) > 0 || f.Query != "" {
-		bar.Clear = st.Href(nil, append(shown, "q", grid.ParamFilter)...)
+	if f.Query != "" || st.Query.Has(grid.ParamFilter) || st.Query.Has(paramRelevance) || st.Query.Has(paramTarget) && path == pathFailles {
+		bar.Clear = st.Href(nil, "q", grid.ParamFilter, paramRelevance, paramTarget)
 	}
 	v := gridView{Bar: bar, Heads: schema.Heads(st, schema.ParseSort(q), findingColumns)}
 	v.severities(st, rules, sev)
 	return v
 }
 
-// addressChips : les restrictions portées par l'adresse hors des règles f (liens des alertes,
-// favoris d'avant) et que l'onglet allumé ne dit pas. Aucune ne doit agir sans se voir. Rend
-// aussi les paramètres montrés, que « Effacer » retire.
-func addressChips(st grid.State, f store.FindingFilter, lit url.Values, now time.Time) (chips []grid.Chip, shown []string) {
-	chip := func(set bool, param, field, op, value string) {
-		if set && st.Query.Has(param) && !lit.Has(param) {
-			chips = append(chips, grid.Chip{Field: field, Op: op, Value: value, Remove: st.Href(nil, param)})
-			shown = append(shown, param)
-		}
+// severityKey : la gravité telle qu'elle s'écrit dans une règle, sans allouer.
+func severityKey(s string) string {
+	switch s {
+	case osv.Critical:
+		return "critical"
+	case osv.High:
+		return "high"
+	case osv.Medium:
+		return "medium"
+	case osv.Low:
+		return "low"
 	}
-	chip(f.TargetID != "", paramTarget, labelTarget, grid.Is, f.TargetID)
-	chip(f.Severity != "", paramSeverity, "Gravité", grid.Is, severityName(f.Severity))
-	chip(f.Priority != "", "priority", "Priorité", grid.Is, f.Priority+" et plus")
-	chip(f.KEVOnly, paramKEV, "Exploitée", grid.Is, labelYes)
-	chip(!f.Since.IsZero(), paramDays, "Apparues", "depuis", count(int(now.Sub(f.Since).Hours()/24+0.5), "jour", "jours"))
-	chip(f.FixableOnly || f.WaitingOnly, paramFixable, "Correctif publié", grid.Is, frenchBool(f.FixableOnly))
-	chip(f.Dismissed, "dismissed", "Écartées", grid.Is, labelYes)
-	other := map[string]string{paramNoise: "bruit", periodAll: "tout"}[f.Relevance]
-	if f.Relevance == relevance.Unlikely || f.Relevance == relevance.Unused {
-		other = relevance.Label(f.Relevance)
-	}
-	chip(other != "", paramRelevance, "Pertinence", grid.Is, other)
-	return chips, shown
-}
-
-func frenchBool(b bool) string {
-	if b {
-		return labelYes
-	}
-	return labelNo
+	return "unknown"
 }
 
 func severityName(s string) string {

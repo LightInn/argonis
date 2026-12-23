@@ -725,18 +725,22 @@ td.nowrap { white-space: nowrap; }
 .calm-facts b { font: 500 28px/34px var(--mono); letter-spacing: -.02em; color: var(--tx); }
 .calm-facts span { color: var(--t2); font-size: 13px; line-height: 19px; }
 @media (max-width: 640px) { .calm-facts { grid-template-columns: 1fr; } .calm-facts li { flex-direction: row; align-items: baseline; gap: 12px; padding: 14px 16px; } .calm-facts b { font-size: 22px; line-height: 28px; } }
-.act-rows { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: hidden; }
-.act-row { border-bottom: 1px solid var(--line); }
-.act-row:last-child { border-bottom: 0; }
-.act-row > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title gain" "where why"; gap: 2px 24px; align-items: baseline; min-height: 64px; padding: 12px 22px; list-style: none; cursor: pointer; transition: background .18s var(--e-out); }
-.act-row > summary::-webkit-details-marker { display: none; }
-.act-row > summary:focus-visible, .fold > summary:focus-visible, table a:focus-visible { outline-offset: -2px; }
-.act-row > summary:hover, .act-row[open] > summary { background: var(--hover); }
-.act-row.urgent > summary { box-shadow: inset 3px 0 0 var(--crit); }
-.ar-title { grid-area: title; font-size: 14.5px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.ar-gain { grid-area: gain; text-align: right; font-size: 13px; color: var(--tx); white-space: nowrap; }
-.ar-where { grid-area: where; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t2); font-size: 13px; }
-.ar-why { grid-area: why; text-align: right; font-size: 12.5px; color: var(--t3); white-space: nowrap; }
+/* ---- Les gestes en tableau (.flist.t-actions) : mêmes lignes, en-têtes et réglages de
+   colonnes que les failles. */
+.t-actions .c-geste { flex: var(--w-geste, 2 1 0); min-width: 0; }
+.t-actions .c-genre { flex: var(--w-genre, 0 0 168px); }
+.t-actions .c-ou { flex: var(--w-ou, 1.4 1 0); }
+.t-actions .c-corrige { flex: var(--w-corrige, 0 0 200px); text-align: right; }
+.t-actions .c-urgence { flex: var(--w-urgence, 0 0 140px); }
+.t-actions .c-partie { flex: var(--w-partie, 0 0 112px); }
+.hide-genre .c-genre, .hide-corrige .c-corrige, .hide-urgence .c-urgence, .hide-partie .c-partie { display: none !important; }
+.act-row > summary { cursor: pointer; }
+.fold > summary:focus-visible, table a:focus-visible, .frow > summary:focus-visible { outline-offset: -2px; }
+.frow > summary > .ar-title { white-space: normal; overflow-wrap: anywhere; padding-block: 8px; font-size: 14px; font-weight: 500; }
+.t-actions .c-genre, .t-actions .c-partie { color: var(--t3); font: 400 11.5px/16px var(--mono); }
+.ar-gain { font-size: 13px; color: var(--tx); }
+.ar-where { color: var(--t2); font-size: 13px; }
+.ar-why { font-size: 12.5px; color: var(--t3); }
 .ar-body { padding: 4px 22px 18px; background: var(--hover); }
 .ar-lazy { min-height: 40px; }
 .ar-shared { padding: 12px 0 4px; }
@@ -748,23 +752,21 @@ td.nowrap { white-space: nowrap; }
 .section .cap a, h2.section a.cap { font-weight: 400; }
 /* Un genre de geste replié en une ligne (la traîne de « Ensuite », l'entretien au-delà de cinq) ;
    sur l'Aperçu, la même ligne mène à la page du genre. */
-.kind-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title gain" "where why"; gap: 2px 24px; align-items: baseline; min-height: 56px; padding: 12px 22px; color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); transition: background .18s var(--e-out); }
+.kind-link { display: flex; gap: 16px; align-items: center; min-height: 52px; padding: 0 20px; color: inherit; text-decoration: none; border-bottom: 1px solid var(--line); transition: background .18s var(--e-out); }
 .kind-link:last-child { border-bottom: 0; }
 .kind-link:hover { background: var(--hover); }
-.kind-fold > summary { min-height: 56px; }
 .kind-fold .ar-title, .kind-link .ar-title { color: var(--t2); }
 .kind-fold > summary .ar-why::after { content: "+"; font: 400 14px/1 var(--mono); }
 .kind-fold[open] > summary .ar-why::after { content: "−"; }
 .kind-body { border-top: 1px solid var(--line); padding: 0 0 0 14px; background: var(--hover); }
-.kind-body .act-rows { border-radius: 0; box-shadow: none; }
+.kind-body .flist { border-radius: 0; box-shadow: none; }
 .kind-lazy { min-height: 48px; }
 .kind-lazy > p { margin: 0; padding: 14px 22px; }
-@media (max-width: 760px) {
-  .kind-link, .act-row.kind-fold > summary { grid-template-areas: "title why" "where gain"; gap: 2px 12px; padding: 12px 16px; }
-  .kind-link .ar-why, .kind-fold .ar-why:empty { display: block; text-align: right; }
-  .kind-body { padding-left: 8px; } }
-@media (max-width: 760px) { .act-row > summary { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "where gain" "why why"; gap: 2px 12px; padding: 12px 16px; }
-  .ar-why { text-align: left; } .ar-why:empty { display: none; } .ar-gain .muted { display: none; } .ar-body { padding: 4px 16px 16px; } }
+@media (max-width: 980px) {
+  .act-row > summary, .kind-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "geste geste" "ou corrige" "genre urgence"; gap: 4px 12px; padding: 12px 16px; }
+  .t-actions .c-geste { grid-area: geste; padding-block: 0; } .t-actions .c-ou { grid-area: ou; } .t-actions .c-corrige { grid-area: corrige; }
+  .t-actions .c-genre { grid-area: genre; } .t-actions .c-urgence { grid-area: urgence; text-align: right; } .t-actions .c-partie { display: none; }
+  .ar-gain .muted { display: none; } .ar-body { padding: 4px 16px 16px; } .kind-body { padding-left: 8px; } }
 
 /* ---- Projets : un groupe par ligne, ses cibles au dépliage. */
 .pgroup { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; margin: 0 0 10px; overflow: hidden; }
@@ -840,6 +842,48 @@ td.nowrap { white-space: nowrap; }
 .sg-title { font-weight: 500; }
 @media (max-width: 760px) { .suggest-list li { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; } .sg-folders { grid-column: 1 / -1; grid-row: 2; } }
 
+/* ---- Intrusions : les éléments et les machines en tableaux. La case à cocher est à côté du
+   pli, jamais dedans : deux gestes, deux cibles. */
+.t-ix .frow-head { padding-left: 64px; }
+.ix-line { display: flex; align-items: flex-start; border-bottom: 1px solid var(--line); }
+.ix-line:last-child { border-bottom: 0; }
+.ix-line.prio-urgent { box-shadow: inset 3px 0 0 var(--crit); } .ix-line.prio-haute { box-shadow: inset 3px 0 0 var(--haute); }
+.ix-pick { flex: 0 0 64px; display: flex; justify-content: center; }
+.ix-pick label { display: flex; align-items: center; justify-content: center; width: 44px; height: 52px; cursor: pointer; }
+.t-ix .frow { flex: 1; min-width: 0; border: 0; }
+.t-ix .frow > summary { padding-left: 0; cursor: pointer; }
+.t-ix .frow-head > .c-element, .t-ix .frow > summary > .c-element { flex: var(--w-element, 2.4 1 0); min-width: 0; }
+.t-ix .frow-head > .c-machine, .t-ix .frow > summary > .c-machine { flex: var(--w-machine, 1 1 0); min-width: 0; }
+.t-ix .frow-head > .c-nature, .t-ix .frow > summary > .c-nature { flex: var(--w-nature, 0 0 136px); }
+.t-ix .frow-head > .c-gravite, .t-ix .frow > summary > .c-gravite { flex: var(--w-gravite, 0 0 104px); }
+.t-ix .frow-head > .c-depuis, .t-ix .frow > summary > .c-depuis { flex: var(--w-depuis, 0 0 120px); text-align: right; }
+.t-ix .frow > summary > .c-element, .t-nodes .frow > summary > span { white-space: normal; overflow-wrap: anywhere; padding-block: 8px; }
+.t-ix .c-element b { font-weight: 500; }
+.t-ix .c-machine { color: var(--t2); font-size: 13px; }
+.t-ix .c-nature, .t-ix .c-depuis, .t-nodes .c-depuis { color: var(--t3); font: 400 11.5px/16px var(--mono); }
+.hide-machine .c-machine, .hide-nature .c-nature, .hide-depuis .c-depuis { display: none !important; }
+.hide-gravite .t-ix .c-gravite { display: none !important; }
+.ix-body { padding: 4px 22px 18px; background: var(--hover); }
+.ix-body p { margin: 10px 0 0; max-width: 90ch; }
+.ix-body ol { margin: 8px 0; padding-left: 20px; }
+.ix-body details > summary { min-height: 44px; display: flex; align-items: center; }
+.ix-body .gap-top { margin-top: 12px; }
+.t-nodes .c-element { flex: 1 1 0; min-width: 0; }
+.t-nodes .c-etat { flex: 2.4 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.t-nodes .c-depuis { flex: 0 0 120px; text-align: right; }
+.t-nodes .frow > summary { cursor: pointer; }
+.ix-bar { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; margin: 0 0 12px; padding: 16px 20px; background: var(--card); box-shadow: inset 3px 0 0 var(--blue), 0 0 0 1px var(--card-line); border-radius: 10px; }
+.ix-bar-text { flex: 1 1 420px; min-width: 0; }
+.ix-bar h2 { margin: 0; font: 600 16px/24px "Geist", sans-serif; }
+.ix-bar p { margin: 6px 0 0; max-width: 90ch; }
+@media (max-width: 980px) {
+  .t-ix .frow-head { display: none; }
+  .t-ix .frow > summary { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "what sev" "where when" "nature nature"; }
+  .t-ix .c-element { grid-area: what; } .t-ix .c-machine { grid-area: where; } .t-ix .c-gravite { grid-area: sev; justify-self: end; } .t-ix .c-depuis { grid-area: when; justify-self: end; } .t-ix .c-nature { grid-area: nature; }
+  .t-ix .ix-pick { flex-basis: 48px; }
+  .t-nodes .frow > summary { display: flex; flex-wrap: wrap; }
+  .t-nodes .c-etat { flex-basis: 100%; order: 3; }
+}
 /* ---- Liste des failles : une ligne lisible d'un regard (quoi, où, gravité, correctif),
    le reste au dépliage. Une faille répétée sur plusieurs cibles tient en une ligne. */
 .flist { background: var(--card); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: clip; }
@@ -926,7 +970,7 @@ td.nowrap { white-space: nowrap; }
 /* Les cartes ne sont plus que des sections : un filet plein au-dessus, rien d'autre. */
 [data-sober="1"] .card, [data-sober="1"] .action,
 [data-sober="1"] .list-card, [data-sober="1"] .panel, [data-sober="1"] .updatebox, [data-sober="1"] .empty, [data-sober="1"] .machine,
-[data-sober="1"] .alert, [data-sober="1"] .notice, [data-sober="1"] .status, [data-sober="1"] .act-rows, [data-sober="1"] .calm-facts li, [data-sober="1"] .fold {
+[data-sober="1"] .alert, [data-sober="1"] .notice, [data-sober="1"] .status, [data-sober="1"] .flist, [data-sober="1"] .calm-facts li, [data-sober="1"] .fold {
   background: transparent !important; border: 0; border-top: 2px solid var(--rule); padding: 16px 0 24px; margin: 0; transform: none !important; }
 [data-sober="1"] .board { display: block; }
 [data-sober="1"] .board > * + * { margin-top: 0; }
@@ -1100,7 +1144,7 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 
 /* Attente d'une liste : les anciennes lignes restent en place ; passé 300 ms elles pâlissent et un
    front avance en haut. Une réponse rapide ne fait rien clignoter. */
-#grid.htmx-request .flist, #grid.htmx-request .tgrid, #grid.htmx-request .act-rows, #grid.htmx-request .days { animation: dg-dim 0s linear .3s forwards; }
+#grid.htmx-request .flist, #grid.htmx-request .tgrid, #grid.htmx-request .days { animation: dg-dim 0s linear .3s forwards; }
 #grid.htmx-request::after { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 2px; visibility: hidden; background: linear-gradient(var(--blue), var(--blue)) 0 0 / 30% 100% no-repeat; animation: skel-show 0s linear .18s forwards, load-run 1.4s steps(28) .18s infinite; }
 @keyframes dg-dim { to { opacity: .55; } }
 /* Premier chargement d'un détail : des barres à la place des lignes qui arrivent. */
@@ -1188,7 +1232,7 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
 .frow, .tg-row { content-visibility: auto; contain-intrinsic-size: auto 53px; }
 .frow[open] { content-visibility: visible; }
 /* Première arrivée seulement : les lignes montent. Jamais à un tri ou à un filtre. */
-#grid.reveal .flist, #grid.reveal .tgrid, #grid.reveal .act-rows { animation: dg-reveal .14s var(--e-out); }
+#grid.reveal .flist, #grid.reveal .tgrid { animation: dg-reveal .14s var(--e-out); }
 @keyframes dg-reveal { from { opacity: 0; transform: translateY(4px); } }
 
 /* Recherche : elle s'élargit au travail, avec un léger dépassement. */
@@ -1268,5 +1312,5 @@ body.resizing { cursor: col-resize; user-select: none; }
 @keyframes dg-sheet { from { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
   .dg-search, .dg-add > summary i, .dg-edit > summary::after { transition: none; }
-  .dg-pop[open] > .dg-panel, .dg-ctx, #grid.reveal .flist, #grid.reveal .tgrid, #grid.reveal .act-rows, .ar-lazy > p, .pg-lazy > p, .kind-lazy > p { animation: none; }
+  .dg-pop[open] > .dg-panel, .dg-ctx, #grid.reveal .flist, #grid.reveal .tgrid, .ar-lazy > p, .pg-lazy > p, .kind-lazy > p { animation: none; }
 }

@@ -481,8 +481,9 @@
     p.setAttribute("role", bad ? "alert" : "status");
     p.setAttribute("data-said-msg", "");
     p.textContent = text.charAt(0).toUpperCase() + text.slice(1);
+    for (var d = at.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
     if (host.hasAttribute("data-said-home")) {
-      var head = $(".machine-head", host) || $("h1", host);
+      var head = $(".ix-bar-text h2", host) || $("h1", host) || (host.tagName === "DETAILS" && host.firstElementChild);
       if (head) head.after(p); else host.prepend(p);
     } else at.after(p);
     if (p.scrollIntoView) p.scrollIntoView({ block: where || "nearest" });
@@ -518,8 +519,11 @@
   // ou arrivé pendant qu'on la lit. Pas pendant une saisie : une case décochée ou une
   // justification commencée seraient perdues ; la page le dit alors, sans se relire.
   var dirty = false;
-  doc.addEventListener("input", function (e) { if (e.target.closest && e.target.closest("main form")) dirty = true; });
-  doc.addEventListener("change", function (e) { if (e.target.closest && e.target.closest("main form")) dirty = true; });
+  // Une case peut appartenir à un formulaire sans être dedans (attribut form). La recherche et les
+  // filtres d'une liste ne sont pas une saisie à perdre.
+  function typed(e) { var t = e.target; if (t.form && t.closest("main") && !t.closest(".dg-chrome")) dirty = true; }
+  doc.addEventListener("input", typed);
+  doc.addEventListener("change", typed);
   function watch() {
     var w = $("[data-watch]");
     if (!w || doc.hidden) return;

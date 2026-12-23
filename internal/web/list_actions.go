@@ -7,6 +7,7 @@ package web
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -25,6 +26,10 @@ const (
 	viewUpkeep  = "entretien"
 	viewDecided = "decides"
 	fieldKind   = "genre"
+	fieldPart   = "partie"
+	colAction   = "geste"
+	colFixes    = "corrige"
+	labelPart   = "Partie"
 )
 
 var actionViews = []struct{ key, label string }{
@@ -39,7 +44,41 @@ var actionViews = []struct{ key, label string }{
 
 // actionParams : les paramètres que « À faire » recopie dans ses liens et dans les adresses de
 // ses détails chargés à la demande.
-var actionParams = []string{"q", paramView, "kind", grid.ParamFilter}
+var actionParams = []string{"q", grid.ParamFilter, grid.ParamSort}
+
+// actionLegacy : les anciens paramètres (liens de l'Aperçu et des alertes, favoris), en règles.
+var actionLegacy = legacy{
+	paramView: func(v string) []grid.Rule {
+		if !slices.ContainsFunc(actionViews[1:], func(a struct{ key, label string }) bool { return a.key == v }) {
+			return nil
+		}
+		return []grid.Rule{{Field: fieldPart, Op: grid.Is, Value: v}}
+	},
+	"kind": func(v string) []grid.Rule {
+		if v == "" {
+			return nil
+		}
+		return []grid.Rule{{Field: fieldKind, Op: grid.Is, Value: v}}
+	},
+}
+
+// actionSortSchema : ce par quoi les lignes du tableau se trient.
+var actionSortSchema = grid.Schema[actionRow]{
+	{Key: colAction, Label: "Geste", Kind: grid.Text, Text: func(r actionRow) string { return strings.ToLower(r.Title) }},
+	{Key: fieldKind, Label: labelKind, Kind: grid.Text, Text: func(r actionRow) string { return r.Genre }},
+	{Key: "cibles", Label: "Cibles", Kind: grid.Number, Num: func(r actionRow) float64 { return float64(r.Total) }},
+	{Key: colFixes, Label: "Corrige", Kind: grid.Number, Num: func(r actionRow) float64 { return float64(r.MaxFix) }},
+	{Key: "exploitees", Label: "Urgence", Kind: grid.Number, Num: func(r actionRow) float64 { return float64(r.Exploited) }},
+}
+
+var actionColumns = []grid.Column{
+	{Key: colAction, Label: "Geste", Field: colAction},
+	{Key: fieldKind, Label: labelKind, Field: fieldKind},
+	{Key: "ou", Label: "Où", Field: "cibles"},
+	{Key: colFixes, Label: "Corrige", Field: colFixes},
+	{Key: "urgence", Label: "Urgence", Field: "exploitees"},
+	{Key: fieldPart, Label: labelPart},
+}
 
 // actionView : la partie d'un geste, dans l'ordre où la page les départage.
 func actionView(a *store.Action) string {
@@ -87,7 +126,12 @@ func actionSchema(kinds []kindCount) grid.Schema[*store.Action] {
 		genres[i] = grid.Choice{Value: k.Kind, Label: k.Label}
 	}
 	bools := []grid.Choice{{Value: yes, Label: labelYes}, {Value: no, Label: labelNo}}
+	parts := make([]grid.Choice, 0, len(actionViews)-1)
+	for _, v := range actionViews[1:] {
+		parts = append(parts, grid.Choice{Value: v.key, Label: v.label})
+	}
 	return grid.Schema[*store.Action]{
+		{Key: fieldPart, Label: labelPart, Kind: grid.Enum, Choices: parts, Text: actionView},
 		{Key: fieldKind, Label: labelKind, Kind: grid.Enum, Choices: genres, Text: func(a *store.Action) string { return a.Kind }},
 		{Key: "urgent", Label: "Urgent", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Urgent) }},
 		{Key: "exploitee", Label: "Faille exploitée", Kind: grid.Enum, Choices: bools, Text: func(a *store.Action) string { return yesNo(a.Exploited > 0) }},
@@ -95,31 +139,31 @@ func actionSchema(kinds []kindCount) grid.Schema[*store.Action] {
 		{Key: fieldProject, Label: labelProject, Kind: grid.Text, Text: actionProjects},
 		{Key: colTarget, Label: labelTarget, Kind: grid.Text, Text: actionTargets},
 		{Key: colPackage, Label: labelPackage, Kind: grid.Text, Text: actionPackages},
-		{Key: "corrige", Label: "Failles corrigées", Kind: grid.Number, Num: func(a *store.Action) float64 { return float64(a.Fixes) }},
+		{Key: colFixes, Label: "Failles corrigées", Kind: grid.Number, Num: func(a *store.Action) float64 { return float64(a.Fixes) }},
 	}
 }
 
 // actionFilter : ce que l'adresse demande de la page.
 type actionFilter struct {
-	View, Kind, Query string
-	rules             []grid.Rule
-	match             func(*store.Action) bool // nil : aucune règle
+	Query string
+	rules []grid.Rule
+	match func(*store.Action) bool // nil : aucune règle
 }
 
 func parseActionFilter(q url.Values) actionFilter {
 	schema := actionSchema(nil)
-	f := actionFilter{View: q.Get(paramView), Kind: q.Get("kind"), Query: strings.TrimSpace(q.Get("q")), rules: schema.Parse(q)}
+	f := actionFilter{Query: strings.TrimSpace(q.Get("q")), rules: schema.Parse(q)}
 	f.match = schema.Matcher(f.rules)
 	return f
 }
 
 // active : quelque chose restreint la page ; elle montre alors tout ce qui reste, sans pli.
 func (f actionFilter) active() bool {
-	return f.View != "" || f.Kind != "" || f.Query != "" || f.match != nil
+	return f.Query != "" || f.match != nil
 }
 
 func (f actionFilter) keeps(a *store.Action) bool {
-	if f.Kind != "" && a.Kind != f.Kind || f.View != "" && actionView(a) != f.View || f.match != nil && !f.match(a) {
+	if f.match != nil && !f.match(a) {
 		return false
 	}
 	if f.Query == "" {
@@ -138,46 +182,28 @@ func counted(kinds []kindCount) []kindCount {
 	return out
 }
 
-// actionBar : la barre de « À faire » (presets et leurs comptes, puces, « + Filtre »).
+// actionBar : la barre de « À faire » (presets et leurs comptes, puces, « + Filtre ») et les
+// en-têtes du tableau.
 func actionBar(q url.Values, f actionFilter, counts map[string]int, total int, kinds []kindCount) gridView {
 	const path = "/correctifs"
 	st := grid.State{Path: path, Query: q}
-	presets := make([]grid.Preset, len(actionViews))
-	for i, v := range actionViews {
-		// « Tout » compte ce qu'il y a à faire, comme l'en-tête : les décidés sont à part.
-		presets[i] = grid.Preset{Label: v.label, Set: url.Values{paramView: {v.key}}, Count: total - counts[viewDecided]}
-		if v.key != "" {
-			presets[i].Count = counts[v.key]
-		}
+	// « Tout » compte ce qu'il y a à faire, comme l'en-tête : les décidés sont à part.
+	presets := make([]grid.Preset, 0, len(actionViews))
+	presets = append(presets, grid.Preset{Label: labelAll, Count: total - counts[viewDecided]})
+	for _, v := range actionViews[1:] {
+		presets = append(presets, grid.Rules(v.label, counts[v.key], grid.Rule{Field: fieldPart, Op: grid.Is, Value: v.key}))
 	}
-	// Changer de vue quitte aussi le genre : les comptes des onglets portent sur tous les gestes.
-	tabs := url.Values{}
-	for k, vs := range q {
-		if k != "kind" {
-			tabs[k] = vs
-		}
-	}
-	schema := actionSchema(kinds)
-	chips := schema.Chips(st, f.rules)
-	if f.Kind != "" {
-		label := f.Kind
-		for _, k := range kinds {
-			if k.Kind == f.Kind {
-				label = k.Label
-			}
-		}
-		chips = append(chips, grid.Chip{Field: labelKind, Op: grid.Is, Value: label, Remove: st.Href(nil, "kind")})
-	}
+	chips := actionSchema(kinds).Chips(st, f.rules)
 	bar := grid.Bar{
 		Path:  path,
-		Tabs:  grid.State{Path: path, Query: tabs}.Tabs(presets),
+		Tabs:  st.Tabs(presets, f.rules),
 		Chips: chips,
 		Menus: actionSchema(counted(kinds)).Menus(st, f.rules),
 		Query: f.Query,
 		Keep:  st.Hidden("q"),
 	}
 	if len(chips) > 0 || f.Query != "" {
-		bar.Clear = st.Href(nil, "q", "kind", grid.ParamFilter)
+		bar.Clear = st.Href(nil, "q", grid.ParamFilter)
 	}
-	return gridView{Bar: bar}
+	return gridView{Bar: bar, Heads: actionSortSchema.Heads(st, actionSortSchema.ParseSort(q), actionColumns)}
 }

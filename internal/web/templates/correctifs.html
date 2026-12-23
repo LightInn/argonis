@@ -20,47 +20,21 @@
 {{else if $kw}}<p class="notice kernel-wait gap-top">Rien à faire pour le noyau de {{$kw}} machines avant le prochain noyau de leur distribution.{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}} <b>{{.Name}}</b> : {{template "kernelwait" .}}.{{end}}{{end}}</p>{{end}}
 {{range .Plan.Kernels}}{{if and (eq .State "waiting") .OSEnded}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : aucun noyau corrigé ne viendra, {{.OSEnded}} n'est plus suivie par la sécurité : migrer le système (geste plus bas). {{template "kernelwait" .}}.</p>{{end}}{{end}}{{end}}
 
-{{if .Ready}}
-<section>
-  <h2 class="section">À fusionner maintenant <span class="cap">{{len .Ready}} {{plural (len .Ready) "PR prête" "PR prêtes"}}</span></h2>
-  {{range .Ready}}{{template "action" .}}{{end}}
-</section>
+{{$any := or .ReadyRows .Now .Upkeep .UpkeepKinds .Later .LaterKinds .Prepare .PrepareKinds}}
+{{if $any}}
+<div class="flist t-actions">{{template "listhead" .List}}
+  {{range .ReadyRows}}{{template "actionrow" .}}{{end}}
+  {{range .Now}}{{template "actionrow" .}}{{end}}
+  {{range .Later}}{{template "actionrow" .}}{{end}}{{range .LaterKinds}}{{template "kindfold" .}}{{end}}
+  {{range .Prepare}}{{template "actionrow" .}}{{end}}{{range .PrepareKinds}}{{template "kindfold" .}}{{end}}
+  {{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}
+</div>
 {{end}}
-
-{{if .Now}}
-<section>
-  <h2 class="section">Maintenant <span class="cap">à déplier pour les étapes</span></h2>
-  <div class="act-rows">{{range .Now}}{{template "actionrow" .}}{{end}}</div>
-</section>
-{{end}}
-
-{{if or .Later .LaterKinds}}
-<section>
-  <h2 class="section">Ensuite <span class="cap">{{.LaterN}} {{plural .LaterN "geste" "gestes"}}{{if .LaterKinds}}, la suite par genre{{end}}</span></h2>
-  <div class="act-rows">{{range .Later}}{{template "actionrow" .}}{{end}}{{range .LaterKinds}}{{template "kindfold" .}}{{end}}</div>
-</section>
-{{end}}
-
-{{if or .Prepare .PrepareKinds}}
-<section>
-  <h2 class="section">À préparer <span class="cap">{{.PrepareN}} {{plural .PrepareN "montée majeure ou changement de série" "montées majeures ou changements de série"}} : lire les notes de version d'abord</span></h2>
-  <div class="act-rows">{{range .Prepare}}{{template "actionrow" .}}{{end}}{{range .PrepareKinds}}{{template "kindfold" .}}{{end}}</div>
-</section>
-{{end}}
-
-{{/* L'entretien ne corrige aucune faille qui vous concerne : à part, après les gestes qui en corrigent (Ensuite se replie par genre, il reste à portée de vue). */}}
-{{if or .Upkeep .UpkeepKinds}}
-<section>
-  <h2 class="section">Entretien <span class="cap">{{.UpkeepN}} {{plural .UpkeepN "geste" "gestes"}}</span></h2>
-  <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}</div>
-</section>
-{{end}}
-{{if .Decided}}<details class="fold decided gap-top"{{if eq .View "decides"}} open{{end}}><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
-  <div class="act-rows">{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
+{{if .Decided}}<details class="fold decided gap-top"{{if and .Filtered (not $any)}} open{{end}}><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
+  <div class="flist t-actions">{{template "acthead"}}{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
-{{$any := or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds .Prepare .PrepareKinds}}
 {{if and .Overview.Targets .Filtered (not $any) (not .Decided)}}<div class="dg-empty"><p class="empty">Aucun geste ne correspond.</p><p><a class="btn secondary" href="/correctifs">Effacer les filtres</a></p></div>{{else if and .Overview.Targets (not $any) .Decided (not .Filtered)}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any) (not .Decided)}}<p class="empty">Aucun geste pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
 </div>
 {{end}}

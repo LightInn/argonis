@@ -185,7 +185,7 @@ func TestRealPlanFolds(t *testing.T) {
 	}
 
 	// Filtrée sur un genre, la page le montre entier, sans pli.
-	f := newCorrectifs(plan, url.Values{"kind": {store.ActRebuild}})
+	f := newCorrectifs(plan, url.Values{"f": {"genre:est:" + store.ActRebuild}})
 	f.arrange()
 	if f.LaterKinds != nil || f.UpkeepKinds != nil {
 		t.Error("?kind= : des plis")
@@ -242,8 +242,8 @@ func TestRealPlanPage(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%d\n%s", rec.Code, body)
 	}
-	rows := strings.Count(body, `<details class="act-row`)
-	folds := strings.Count(body, `<details class="act-row kind-fold"`)
+	rows := strings.Count(body, `<details class="frow act-row`)
+	folds := strings.Count(body, `<details class="frow act-row kind-fold"`)
 	if want := len(d.Now) + len(d.Upkeep) + len(d.Later) + len(d.UpkeepKinds) + len(d.LaterKinds); rows != want || folds != len(d.UpkeepKinds)+len(d.LaterKinds) {
 		t.Errorf("%d lignes dont %d plis, attendu %d dont %d", rows, folds, want, len(d.UpkeepKinds)+len(d.LaterKinds))
 	}
@@ -255,13 +255,13 @@ func TestRealPlanPage(t *testing.T) {
 			t.Errorf("geste %s : pas d'ancre sur la page", a.ID)
 		}
 	}
-	for _, s := range []string{">Entretien <span class=\"cap\">24 gestes</span>", "3 bases sans sauvegarde trouvée", "la suite par genre", "Chargement des gestes…"} {
+	for _, s := range []string{"3 bases sans sauvegarde trouvée", "Chargement des gestes…"} {
 		if !strings.Contains(body, html.EscapeString(s)) && !strings.Contains(body, s) {
 			t.Errorf("page : %q absent", s)
 		}
 	}
 	// Un geste qui corrige une faille pertinente ne passe jamais sous l'entretien (QA 8).
-	if i, j := strings.Index(body, ">Entretien <"), strings.Index(body, ">Ensuite <"); i < 0 || j < 0 || i < j {
+	if i, j := strings.Index(body, `"c-partie">Entretien<`), strings.Index(body, `"c-partie">Ensuite<`); i < 0 || j < 0 || i < j {
 		t.Error("l'entretien passe avant Ensuite")
 	}
 }
@@ -299,7 +299,7 @@ func TestWorkFoldsLoad(t *testing.T) {
 	page.WriteString(body)
 	for _, m := range kinds {
 		code, frag, _ := get(t, h, "GET", html.UnescapeString(m[1]), nil)
-		if code != http.StatusOK || !strings.Contains(frag, `class="act-row`) || strings.Contains(frag, "<html") || strings.Contains(frag, "ont changé depuis") {
+		if code != http.StatusOK || !strings.Contains(frag, `class="frow act-row`) || strings.Contains(frag, "<html") || strings.Contains(frag, "ont changé depuis") {
 			t.Fatalf("pli %s : %d\n%s", m[1], code, frag)
 		}
 		page.WriteString(frag)
@@ -337,7 +337,7 @@ func TestWorkFoldsLoad(t *testing.T) {
 			n++
 		}
 	}
-	if got := strings.Count(img, `<details class="act-row`); got == 0 || got > n {
+	if got := strings.Count(img, `<details class="frow act-row`); got == 0 || got > n {
 		t.Errorf("?kind=image : %d lignes pour %d gestes", got, n)
 	}
 }

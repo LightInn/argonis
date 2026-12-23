@@ -125,7 +125,7 @@ func TestOverviewAndFindingsByNewness(t *testing.T) {
 	if b := getGestes(t, h, "/correctifs"); !strings.Contains(b, `href="https://github.com/me/blog/tree/main"`) || !strings.Contains(b, "Mon &lt;blog&gt;") {
 		t.Errorf("correctifs : plan d'action incomplet")
 	}
-	if _, b, _ := get(t, h, "GET", "/failles?since=1", nil); !strings.Contains(b, "CVE-2026-1111") || !strings.Contains(b, `name="since" value="1"`) {
+	if _, b, _ := get(t, h, "GET", "/failles?since=1", nil); !strings.Contains(b, "CVE-2026-1111") || !strings.Contains(b, `name="f" value="age:max:1"`) {
 		t.Error("filtre « nouvelles failles »")
 	}
 	if _, b, _ := get(t, h, "GET", "/findings?since=0", nil); !strings.Contains(b, "CVE-2026-1111") {

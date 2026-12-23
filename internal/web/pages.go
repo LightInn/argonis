@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -320,7 +321,7 @@ type projectGroup struct {
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, targetParams, targetSchema(nil).Parse)
+	canonicalURL(w, r, targetParams, targetSchema(nil).Parse, projectLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -514,35 +515,66 @@ type faillesData struct {
 	Rows     rowPage
 	List     gridView
 	Rules    []string // les règles « + Filtre » en place, reprises par les exports
+	// Everything : relevance=all, aucune restriction implicite de pertinence.
+	Everything bool
 	// Noise, Dismissed : les failles des onglets « Bruit » et « Écartées », dites au pied de la
 	// liste avec les mêmes nombres.
 	Noise, Dismissed int
 	Now              time.Time
 }
 
-// filtered : la liste est réduite par un filtre autre que la pertinence par défaut.
-func filtered(f store.FindingFilter) bool {
-	return f.Query != "" || f.Severity != "" || f.Priority != "" || f.FixableOnly || f.WaitingOnly || f.KEVOnly ||
-		f.Dismissed || !f.Since.IsZero() || f.Relevance != relevance.Relevant
+// legacy : les anciens paramètres d'une liste et les règles qu'ils disent.
+type legacy map[string]func(value string) []grid.Rule
+
+// flagRule : un ancien drapeau « =1 ».
+func flagRule(field, value string) func(string) []grid.Rule {
+	return func(v string) []grid.Rule {
+		if v != "1" {
+			return nil
+		}
+		return []grid.Rule{{Field: field, Op: grid.Is, Value: value}}
+	}
 }
 
-// canonicalURL : le formulaire « + Filtre » (ajout, op, v) devient des règles f dans la requête
-// avant tout rendu, pour que la barre les montre, et htmx pose cette adresse-là.
-func canonicalURL(w http.ResponseWriter, r *http.Request, params []string, parse func(url.Values) []grid.Rule) {
+// translate remplace dans q les anciens paramètres par leurs règles, et dit s'il y en avait.
+func translate(q url.Values, old legacy) bool {
+	found := false
+	for _, name := range slices.Sorted(maps.Keys(old)) {
+		if !q.Has(name) {
+			continue
+		}
+		rules := old[name](q.Get(name))
+		if len(rules) == 0 {
+			continue // « vue=cibles », « relevance=all » : des paramètres qui le restent
+		}
+		for _, rule := range rules {
+			q.Add(grid.ParamFilter, rule.Param())
+		}
+		q.Del(name)
+		found = true
+	}
+	return found
+}
+
+// canonicalURL : avant tout rendu, le formulaire « + Filtre » (ajout, op, v) et les anciens
+// paramètres deviennent des règles f dans la requête, pour que la barre les montre et les
+// retire. Après le formulaire, htmx pose cette adresse-là.
+func canonicalURL(w http.ResponseWriter, r *http.Request, params []string, parse func(url.Values) []grid.Rule, old legacy) {
 	q := r.URL.Query()
-	if !q.Has("ajout") {
+	translated, added := translate(q, old), q.Has("ajout")
+	if !translated && !added {
 		return
 	}
 	st := grid.State{Path: r.URL.EscapedPath(), Query: listQuery(r.Context(), q, params)}
 	canonical := st.Canonical(parse(q))
-	if r.Header.Get("HX-Request") == "true" {
+	if added && r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Push-Url", canonical)
 	}
 	_, r.URL.RawQuery, _ = strings.Cut(canonical, "?")
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, failleParams, findingSchema(nil, time.Now()).Parse)
+	canonicalURL(w, r, failleParams, findingSchema(nil, time.Now()).Parse, findingLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -572,12 +604,13 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Rows: rows, Now: now}
-	d.List = findingView("/failles", listQuery(ctx, q, failleParams), f, facets, rows.Sev, now)
+	d.List = findingView(pathFailles, listQuery(ctx, q, failleParams), f, facets, rows.Sev, now)
 	for _, rule := range findingSchema(nil, d.Now).Parse(q) {
 		d.Rules = append(d.Rules, rule.Param())
 	}
+	d.Everything = q.Get(paramRelevance) == periodAll
 	d.Noise, d.Dismissed = facets.counts[presetNoise], facets.counts[presetDismissed]
-	d.Filtered = filtered(f) || len(d.List.Bar.Chips) > 0
+	d.Filtered = d.List.Bar.Clear != ""
 	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 

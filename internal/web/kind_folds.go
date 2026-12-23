@@ -48,11 +48,13 @@ func upkeepRows(as []store.Action) []actionRow {
 
 // kindGroup : les lignes d'un genre de geste, repliées en une.
 type kindGroup struct {
-	Kind  string
-	Noun  string // « 31 reconstructions sur une base à jour »
-	Where string // « 14 projets » ; vide s'il ne dit rien de plus que le nombre de gestes
-	Gain  string // « jusqu'à 40 corrigées par geste » ; vide si le genre n'en corrige aucune
-	N     int    // gestes
+	Kind string
+	// Genre, Part : les colonnes du tableau, comme sur une ligne de geste.
+	Genre, Part string
+	Noun        string // « 31 reconstructions sur une base à jour »
+	Where       string // « 14 projets » ; vide s'il ne dit rien de plus que le nombre de gestes
+	Gain        string // « jusqu'à 40 corrigées par geste » ; vide si le genre n'en corrige aucune
+	N           int    // gestes
 	// IDs : les gestes du pli, dont les ancres restent sur la page tant qu'il n'est pas chargé
 	// (un lien vers l'un d'eux ouvre le pli).
 	IDs []string
@@ -126,7 +128,7 @@ func foldKinds(rows []actionRow, shown int) ([]actionRow, []kindGroup) {
 		if !ok {
 			i = len(groups)
 			idx[k] = i
-			groups = append(groups, kindGroup{Kind: k})
+			groups = append(groups, kindGroup{Kind: k, Genre: actionKindLabels[k]})
 		}
 		groups[i].Rows = append(groups[i].Rows, r)
 	}

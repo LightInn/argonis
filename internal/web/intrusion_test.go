@@ -132,10 +132,10 @@ func TestIntrusionsPageShowsUnreadable(t *testing.T) {
 }
 
 // La tuile d'une machine dont le contrôle a échoué le dit, même si sa référence reste à valider.
-func TestIntrusionTilePutsFailureFirst(t *testing.T) {
+func TestIntrusionStatePutsFailureFirst(t *testing.T) {
 	failed := intrusionMachine{Node: "vm", Baseline: true, Unverified: true}
-	if got := failed.tile().Label; got != "non vérifiée" {
-		t.Errorf("tuile : %s", got)
+	if got := failed.state(); got != stateUnverified {
+		t.Errorf("état : %s", got)
 	}
 }
 
@@ -379,8 +379,12 @@ func TestIntrusionsFleetReview(t *testing.T) {
 	for _, want := range []string{
 		"<b>1 machine saine, 3 à valider</b>",
 		"Références à valider sur 3 machines",
-		"Compte root</td><td data-label=\"Pourquoi le regarder\" class=\"small\">root : shell /bin/bash, mot de passe verrouillé<div class=\"muted\">Si ce n&#39;est pas vous : verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2, web-3</td>",
-		"Connexion SSH de debian depuis 203.0.113.10</td><td data-label=\"Pourquoi le regarder\" class=\"small\">connexion réussie vue dans le journal : vérifiez que c&#39;était vous<div class=\"muted\">Si ce n&#39;est pas vous : bloquez 203.0.113.10 (nft add table inet argonis &amp;&amp; nft add chain inet argonis bloque &#34;{ type filter hook prerouting priority -150 ; }&#34; &amp;&amp; nft add rule inet argonis bloque ip saddr 203.0.113.10 drop, ou ufw deny from 203.0.113.10 si ufw gère le pare-feu) et changez les clés de debian.</div></td><td data-label=\"Machines\" class=\"small\">web-1, web-2</td>",
+		"<b>Compte root</b>", "root : shell /bin/bash, mot de passe verrouillé</p>",
+		"Si ce n&#39;est pas vous : verrouillez son mot de passe (passwd -l root) ; sudo et les clés SSH restent.</p>",
+		`data-machine="web-1, web-2, web-3"`,
+		"<b>Connexion SSH de debian depuis 203.0.113.10</b>", "connexion réussie vue dans le journal : vérifiez que c&#39;était vous</p>",
+		"ufw deny from 203.0.113.10 si ufw gère le pare-feu) et changez les clés de debian.</p>",
+		`data-machine="web-1, web-2"`,
 		"Propre à web-3", intrusiontest.KeyFingerprint(intrusiontest.PubKey(9, "deploy@ci")),
 		"Valider les références des 3 machines",
 	} {
@@ -388,7 +392,7 @@ func TestIntrusionsFleetReview(t *testing.T) {
 			t.Errorf("page sans %q", want)
 		}
 	}
-	if strings.Contains(body, "Propre à web-1") || strings.Count(body, "Compte root</td>") != 1 {
+	if strings.Contains(body, "Propre à web-1") || strings.Count(body, "<b>Compte root</b>") != 1 {
 		t.Error("un élément partagé ne se relit qu'une fois")
 	}
 	if n := strings.Count(body, `hx-post="/intrusions/validate"`); n != 1 {
@@ -509,7 +513,7 @@ func TestIntrusionsRuleHasNoOneClickAccept(t *testing.T) {
 	}
 }
 
-// Sur un téléphone, chaque tableau de la page devient une liste de cartes : tous portent la
+// Sur un téléphone, les listes s'empilent d'elles-mêmes ; les tableaux qui restent portent la
 // classe stack, et chaque cellule son étiquette de colonne.
 func TestIntrusionsTablesStackOnPhones(t *testing.T) {
 	st, h := intrusionServer(t)
@@ -521,7 +525,7 @@ func TestIntrusionsTablesStackOnPhones(t *testing.T) {
 		}
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	if n := strings.Count(body, "<table"); n == 0 || n != strings.Count(body, `<table class="stack">`) {
+	if n := strings.Count(body, "<table"); n != strings.Count(body, `<table class="stack">`) {
 		t.Fatalf("%d tableaux, tous doivent porter stack", n)
 	}
 	if strings.Count(body, "<td>") != 0 || strings.Count(body, "<td ") != strings.Count(body, "<td data-label=") {
@@ -868,8 +872,11 @@ func TestIntrusionsAcceptedRuleLeavesBadge(t *testing.T) {
 		t.Fatalf("badge après : %s", body)
 	}
 	_, body, _ := get(t, h, "GET", "/intrusions", nil)
-	for _, want := range []string{"1 élément accepté", "compte de secours", "Retirer de la référence"} {
-		if !strings.Contains(body, want) {
+	// L'Aperçu du tableau dit le compte sur la machine ; la justification et le retrait sont dans
+	// la vue des éléments acceptés.
+	_, kept, _ := get(t, h, "GET", "/intrusions?f=nature:est:accepte", nil)
+	for want, page := range map[string]string{`élément accepté avec justification</a>`: body, "compte de secours": kept, "Retirer de la référence": kept} {
+		if !strings.Contains(page, want) {
 			t.Errorf("page sans %q", want)
 		}
 	}

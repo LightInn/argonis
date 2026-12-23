@@ -162,17 +162,17 @@ type rowPage struct {
 func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Values) (rowPage, error) {
 	now := time.Now()
 	schema := findingSchema(nil, now)
-	match := schema.Matcher(schema.Parse(q))
+	match := findingMatch(schema, q)
 	ctx := r.Context()
 	each := func(fn func(*store.Finding)) error {
 		return s.Store.EachFinding(ctx, f, func(x *store.Finding) {
-			if match == nil || match(x) {
+			if match(x) {
 				fn(x)
 			}
 		})
 	}
 	if isNoiseView(f.Relevance) {
-		return s.noiseRows(r, f, q, match, each)
+		return noiseRows(f, each)
 	}
 	want, off := f.Limit, f.Offset
 	g := newRowGrouper(off, want, now)
@@ -199,11 +199,7 @@ func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Value
 }
 
 // noiseRows : la vue du bruit liste les constats, que le gabarit range par paquet.
-func (s *Server) noiseRows(r *http.Request, f store.FindingFilter, q url.Values, match func(*store.Finding) bool, each func(func(*store.Finding)) error) (rowPage, error) {
-	if match == nil {
-		fs, more, err := s.findingsPage(r, f, q)
-		return rowPage{Findings: fs, More: more}, err
-	}
+func noiseRows(f store.FindingFilter, each func(func(*store.Finding)) error) (rowPage, error) {
 	var out []store.Finding
 	err := each(func(x *store.Finding) {
 		if len(out) < f.Limit {

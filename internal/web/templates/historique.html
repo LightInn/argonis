@@ -40,34 +40,40 @@
 </section>
 
 <section id="journal">
-<h2 class="section">Journal <span class="cap">exporter en <a href="{{.Export "csv" ""}}" download>CSV</a>, <a href="{{.Export "csv" ";"}}" download>CSV pour Excel</a> ou <a href="{{.Export "json" ""}}" download>JSON</a></span></h2>
-<div class="filters">
-  <nav class="seg" aria-label="Genre">
+<h2 class="section">Journal <span class="cap" id="history-export">exporter en <a href="{{.Export "csv" ""}}" download>CSV</a>, <a href="{{.Export "csv" ";"}}" download>CSV pour Excel</a> ou <a href="{{.Export "json" ""}}" download>JSON</a></span></h2>
+<div id="grid">
+<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#history-export" hx-indicator="#grid" hx-swap="outerHTML show:none">
+  <nav class="dg-tabs" aria-label="Genre">
     <a href="{{.With "kind" ""}}"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tout</a>
     <a href="{{.With "kind" "resolved"}}"{{if eq .Kind "resolved"}} class="on" aria-current="true"{{end}}>Traitées</a>
     <a href="{{.With "kind" "new"}}"{{if eq .Kind "new"}} class="on" aria-current="true"{{end}}>Nouvelles</a>
     <a href="{{.With "kind" "triage"}}"{{if eq .Kind "triage"}} class="on" aria-current="true"{{end}}>Décisions</a>
     <a href="{{.With "kind" "other"}}"{{if eq .Kind "other"}} class="on" aria-current="true"{{end}} title="Gestes accomplis, PR ouvertes et fusionnées, signaux d'intrusion, versions d'Argonis">Autres</a>
   </nav>
-  <nav class="seg" aria-label="Période">
-    {{range $p := periods}}<a href="{{$.With "period" $p.Value}}"{{if eq $.Period $p.Value}} class="on" aria-current="true"{{end}}>{{$p.Label}}</a>{{end}}
-  </nav>
-  {{if not .Day.IsZero}}<span class="chip">{{dayLabel .Day}} <a href="{{.With "period" "7"}}" aria-label="Revenir aux 7 derniers jours">×</a></span>{{end}}
-  {{if .Target}}<span class="chip">cible <code>{{.Target}}</code> <a href="{{.With "target" ""}}" aria-label="Toutes les cibles">×</a></span>{{end}}
-  {{if .Package}}<span class="chip">paquet <code>{{.Package}}</code> <a href="{{.With "package" ""}}" aria-label="Tous les paquets">×</a></span>{{end}}
-  <a class="switch{{if .Noise}} on{{end}}" role="switch" aria-checked="{{if .Noise}}true{{else}}false{{end}}" href="{{if .Noise}}{{.With "noise" ""}}{{else}}{{.With "noise" "1"}}{{end}}" title="Montrer aussi les failles probablement hors d'atteinte ou non utilisées"><i></i>bruit compris</a>
+  <div class="dg-tools">
+    <form class="dg-search" action="/historique#journal" method="get" role="search" hx-get="/historique" hx-trigger="input changed delay:250ms from:find input[type=search], submit" hx-replace-url="true">
+      {{range .Bar.Search}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+      {{template "icon" "search"}}<input id="q" type="search" name="q" value="{{.Query}}" placeholder="CVE, paquet, cible, projet…" aria-label="Chercher dans le journal" autocomplete="off" spellcheck="false">
+    </form>
+    {{range .Bar.Chips}}<span class="dg-chip"><span>{{.Field}}</span><span class="op">{{.Op}}</span><b>{{.Value}}</b><a href="{{.Remove}}" aria-label="Retirer le filtre {{.Field}}" title="Retirer">×</a></span>{{end}}
+    <details class="dg-pop dg-add"><summary>+ Filtre</summary><div class="dg-panel">
+      <form class="dg-form" action="/historique#journal" method="get">
+        {{range .Bar.Form}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}{{if .Query}}<input type="hidden" name="q" value="{{.Query}}">{{end}}
+        <select name="severity" aria-label="Sévérité"><option value="">Toutes sévérités</option>{{$cur := .Severity}}{{range severities}}<option value="{{lower .}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}</select>
+        {{if gt (len .Nodes) 1}}<select name="node" aria-label="Machine"><option value="">Toutes les machines</option>{{$cur := .Node}}{{range .Nodes}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+        {{if .Projects}}<select name="project" aria-label="Projet"><option value="">Tous les projets</option>{{$cur := .Project}}{{range .Projects}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
+        {{if .Folders}}<select name="dossier" aria-label="Dossier"><option value="">Tous les dossiers</option>{{$cur := .Folder}}{{range .Folders}}<option value="{{.Name}}" {{if eq .Name $cur}}selected{{end}}>{{folderLabel .Name}}</option>{{end}}</select>{{end}}
+        <label><input type="checkbox" name="kev" value="1" {{if .KEV}}checked{{end}}> exploitées</label>
+        <button class="btn dense" type="submit">Appliquer</button>
+      </form>
+    </div></details>
+    {{if .Filtered}}<a class="dg-clear" href="{{.Cleared}}">Tout effacer</a>{{end}}
+    <nav class="seg dg-period" aria-label="Période">
+      {{range $p := periods}}<a href="{{$.With "period" $p.Value}}"{{if eq $.Period $p.Value}} class="on" aria-current="true"{{end}}>{{$p.Label}}</a>{{end}}
+    </nav>
+    <a class="switch{{if .Noise}} on{{end}}" role="switch" aria-checked="{{if .Noise}}true{{else}}false{{end}}" href="{{if .Noise}}{{.With "noise" ""}}{{else}}{{.With "noise" "1"}}{{end}}" title="Montrer aussi les failles probablement hors d'atteinte ou non utilisées"><i></i>bruit compris</a>
+  </div>
 </div>
-<form class="filters" action="/historique#journal" method="get" role="search" aria-label="Chercher dans le journal">
-  {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}{{if .Period}}<input type="hidden" name="period" value="{{.Period}}">{{end}}{{if not .Day.IsZero}}<input type="hidden" name="day" value="{{.Day.Format "2006-01-02"}}">{{end}}
-  {{if .Noise}}<input type="hidden" name="noise" value="1">{{end}}{{if .Target}}<input type="hidden" name="target" value="{{.Target}}">{{end}}{{if .Package}}<input type="hidden" name="package" value="{{.Package}}">{{end}}{{if .Days}}<input type="hidden" name="courbe" value="{{.Days}}">{{end}}
-  <input type="search" name="q" value="{{.Query}}" placeholder="CVE, paquet, cible, projet…" aria-label="Chercher dans le journal">
-  <select name="severity" aria-label="Sévérité"><option value="">Toutes sévérités</option>{{$cur := .Severity}}{{range severities}}<option value="{{lower .}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}</select>
-  {{if gt (len .Nodes) 1}}<select name="node" aria-label="Machine"><option value="">Toutes les machines</option>{{$cur := .Node}}{{range .Nodes}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
-  {{if .Projects}}<select name="project" aria-label="Projet"><option value="">Tous les projets</option>{{$cur := .Project}}{{range .Projects}}<option {{if eq . $cur}}selected{{end}}>{{.}}</option>{{end}}</select>{{end}}
-  {{if .Folders}}<select name="dossier" aria-label="Dossier"><option value="">Tous les dossiers</option>{{$cur := .Folder}}{{range .Folders}}<option value="{{.Name}}" {{if eq .Name $cur}}selected{{end}}>{{folderLabel .Name}}</option>{{end}}</select>{{end}}
-  <label><input type="checkbox" name="kev" value="1" {{if .KEV}}checked{{end}}> exploitées</label>
-  <button class="btn secondary">Filtrer</button>{{if .Filtered}} <a class="small" href="{{.Cleared}}">Tout effacer</a>{{end}}
-</form>
 {{if .Groups}}
 <div class="days">
 {{range $i, $g := .Groups}}<details class="fold day"{{if eq $i 0}} open{{end}}>
@@ -82,6 +88,7 @@
 </div>
 {{if .More}}<p><a class="btn secondary" href="{{.More}}">Plus ancien</a></p>{{end}}
 {{else}}<p class="empty">Rien sur cette période{{if .Filtered}} avec ces filtres (<a href="{{.Cleared}}">tout effacer</a>){{else if not .Noise}} parmi les failles pertinentes (activez « bruit compris » pour tout voir){{end}}.</p>{{end}}
+</div>
 </section>{{end}}
 {{end}}
 

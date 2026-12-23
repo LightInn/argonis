@@ -41,6 +41,7 @@ type historyData struct {
 	// Choix des filtres.
 	Nodes, Projects []string
 	Folders         []store.Folder
+	Bar             historyBar
 }
 
 // historyQuery : les filtres du journal, tels que l'adresse les porte.
@@ -240,6 +241,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Groups = groupByDay(d.historyQuery, entries)
+	d.Bar = d.bar()
 	if more {
 		next := d.values("", "")
 		next.Set("offset", strconv.Itoa(f.Offset+len(entries)))

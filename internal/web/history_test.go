@@ -43,7 +43,7 @@ func TestHistoryPage(t *testing.T) {
 		t.Error("filtre « nouvelles » : la correction ne doit pas y être")
 	}
 	today := time.Now().Format(time.DateOnly)
-	if _, body, _ = get(t, h, "GET", "/historique?day="+today, nil); !strings.Contains(body, "GHSA-aaaa-bbbb-cccc") || !strings.Contains(body, `class="chip"`) {
+	if _, body, _ = get(t, h, "GET", "/historique?day="+today, nil); !strings.Contains(body, "GHSA-aaaa-bbbb-cccc") || !strings.Contains(body, `class="dg-chip"`) {
 		t.Error("le jour choisi sur la frise doit montrer sa correction")
 	}
 	if _, body, _ = get(t, h, "GET", "/historique?day=2001-01-01", nil); strings.Contains(body, "GHSA-aaaa-bbbb-cccc") {

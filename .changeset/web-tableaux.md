@@ -2,7 +2,7 @@
 "argonis": minor
 ---
 
-Dashboard : les listes (Failles, À faire, Projets, Historique, Intrusions, Versions) deviennent des tableaux avec un même moteur de filtres.
+**Dashboard :** les listes (Failles, À faire, Projets, Historique, Intrusions, Versions) deviennent des tableaux avec un même moteur de filtres.
 
 - Des vues toutes prêtes avec leur compte, et des filtres composables écrits dans l'adresse. La valeur d'un filtre se change d'un clic sur sa puce.
 - Vos propres vues s'enregistrent ; colonnes triables, masquables et redimensionnables ; en-tête toujours visible.

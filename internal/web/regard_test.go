@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -10,26 +12,75 @@ import (
 	"github.com/LightInn/argonis/internal/store/storetest"
 )
 
-// Failles s'ouvre sur ce qui mérite un regard, le registre replié dessous ; un filtre montre
-// la liste telle quelle.
-func TestFaillesFocus(t *testing.T) {
-	srv, err := New(seed(t), "", "test")
+// Les filtres de la page sont des vues : chaque onglet dit combien de failles il montre, et la
+// page qu'il ouvre en compte autant.
+func TestFaillesPresets(t *testing.T) {
+	st := seed(t)
+	seedNoise(t, st)
+	srv, err := New(st, "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
 	_, body, _ := get(t, h, "GET", "/failles", nil)
-	for _, want := range []string{"À regarder d'abord", "Toutes ont un correctif publié.", "data-registry", "Afficher les 1 ligne", "GHSA-aaaa-bbbb-cccc"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("/failles sans %q", want)
+	tabs := regexp.MustCompile(`<a href="([^"]*)"[^>]*>([^<]+) <span class="n">(\d+)</span></a>`).FindAllStringSubmatch(body, -1)
+	if len(tabs) != presetCount {
+		t.Fatalf("%d onglets, attendu %d :\n%s", len(tabs), presetCount, body)
+	}
+	seen := 0
+	for _, tab := range tabs {
+		href, label, want := html.UnescapeString(tab[1]), tab[2], tab[3]
+		if label == "Bruit" {
+			continue // la vue du bruit range des constats par paquet
+		}
+		_, page, _ := get(t, h, "GET", href, nil)
+		got := "0"
+		if m := regexp.MustCompile(`<h1><em>(\d+)</em>`).FindStringSubmatch(page); m != nil {
+			got = m[1]
+		}
+		if got != want {
+			t.Errorf("onglet %s : %s annoncées, %s sur la page %s", label, want, got, href)
+		}
+		if want != "0" {
+			seen++
 		}
 	}
-	// Tout est nouveau (installation de moins d'une semaine) : la carte ne trierait rien.
-	if strings.Contains(body, "nouvelle cette semaine") {
-		t.Error("la carte des nouvelles vaut le total : elle doit se taire")
+	if seen < 3 {
+		t.Errorf("jeu trop pauvre pour vérifier les comptes : %d onglets non vides", seen)
 	}
-	if _, body, _ = get(t, h, "GET", "/failles?severity=critical", nil); strings.Contains(body, "À regarder d'abord") || strings.Contains(body, "data-registry") {
-		t.Error("avec un filtre, la liste doit se montrer telle quelle")
+}
+
+// Une règle ajoutée par le menu filtre la liste, s'affiche en puce et s'écrit en adresse propre.
+func TestFaillesFilterRules(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	const cve = `href="/vulns/GHSA-aaaa-bbbb-cccc"`
+	for query, listed := range map[string]bool{
+		"f=paquet:contient:LODA":               true,
+		"f=paquet:contient:openssl":            false,
+		"f=exploitee:sauf:oui&tri=paquet":      true,
+		"f=score:min:9,9":                      false,
+		"ajout=paquet&op=contient&v=lodash":    true,
+		"f=paquet:contient:x\"><script>&tri=x": false,
+	} {
+		code, body, _ := get(t, h, "GET", "/failles?"+strings.ReplaceAll(query, "\"><script>", "%22%3E%3Cscript%3E"), nil)
+		if code != 200 || strings.Contains(body, cve) != listed {
+			t.Errorf("%s : code %d, faille listée : %v", query, code, !listed)
+		}
+		if strings.Contains(body, `"><script>`) {
+			t.Errorf("%s : saisie recopiée sans échappement", query)
+		}
+	}
+	_, body, _ := get(t, h, "GET", "/failles?f=paquet:contient:lodash&inconnu=1&dossier=", nil)
+	if !strings.Contains(body, `class="dg-chip"><span>Paquet</span>`) || strings.Contains(body, "inconnu=1") {
+		t.Errorf("puce absente ou paramètre inconnu recopié :\n%s", body)
+	}
+	_, _, hdr := get(t, h, "GET", "/failles?ajout=paquet&op=contient&v=lodash&q=", map[string]string{"HX-Request": "true"})
+	if got := hdr.Get("HX-Push-Url"); got != "/failles?f=paquet%3Acontient%3Alodash" {
+		t.Errorf("adresse de la vue : %q", got)
 	}
 }
 

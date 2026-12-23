@@ -1,0 +1,32 @@
+{{/* La barre commune des listes (internal/web/grid) : presets, recherche, filtres, colonnes,
+     gravités. Chaque lien remplace seulement #grid (hx-select) et pose l'adresse de la vue :
+     sans JavaScript, ce sont des liens et des formulaires ordinaires. */}}
+{{define "listbar"}}{{with .Bar}}<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">
+<nav class="dg-tabs" aria-label="Vues">{{range .Tabs}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}}{{if .Counted}} <span class="n">{{.Count}}</span>{{end}}</a>{{end}}</nav>
+<div class="dg-tools">
+  <form class="dg-search" action="{{.Path}}" method="get" role="search" hx-get="{{.Path}}" hx-trigger="input changed delay:250ms from:find input[type=search], submit" hx-replace-url="true">
+    {{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+    {{template "icon" "search"}}<input id="q" type="search" name="q" value="{{.Query}}" placeholder="Chercher ( / )" aria-label="Chercher dans la liste" autocomplete="off" spellcheck="false">
+  </form>
+  {{range .Chips}}<span class="dg-chip"><span>{{.Field}}</span><span class="op">{{.Op}}</span><b>{{.Value}}</b><a href="{{.Remove}}" aria-label="Retirer le filtre {{.Field}}" title="Retirer">×</a></span>{{end}}
+  {{if .Menus}}<details class="dg-pop dg-add"><summary>+ Filtre</summary><div class="dg-panel">
+    {{$path := .Path}}{{range .Menus}}<details class="dg-field" name="dg-field"><summary{{if .Active}} class="on"{{end}}>{{.Label}}</summary>
+      <form action="{{$path}}" method="get">
+        {{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="ajout" value="{{.Key}}">
+        {{if .Text}}<input type="hidden" name="op" value="contient"><input type="text" name="v" value="{{.Value}}" aria-label="{{.Label}} contient" placeholder="contient…" maxlength="200" autocomplete="off">
+        {{else if .Number}}<select name="op" aria-label="Sens"><option value="min">au moins</option><option value="max"{{if .Atmost}} selected{{end}}>au plus</option></select><input type="text" inputmode="decimal" name="v" value="{{.Value}}" aria-label="{{.Label}}" maxlength="12" size="6">
+        {{else}}<select name="op" aria-label="Sens"><option value="est">est</option><option value="sauf"{{if .Negated}} selected{{end}}>n'est pas</option></select>
+        <div class="dg-choices">{{range .Choices}}<label><input type="checkbox" name="v" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>{{end}}</div>{{end}}
+        <button class="btn dense" type="submit">Appliquer</button>
+      </form></details>{{end}}
+  </div></details>{{end}}
+  {{with .Clear}}<a class="dg-clear" href="{{.}}">Effacer</a>{{end}}
+  <details class="dg-pop dg-cols" data-cols hidden><summary>Colonnes</summary><div class="dg-panel"></div></details>
+</div>
+</div>{{end}}
+{{if .Sev}}<div class="dg-sev">
+  <canvas data-meta="{{.SevMeta}}" aria-hidden="true" data-alt="0"></canvas>
+  <p class="legend">{{range .Sev}}<a href="{{.Href}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none"><i class="sw {{.Class}}"></i>{{.Label}} <b>{{.N}}</b></a>{{end}}</p>
+</div>{{end}}{{end}}
+
+{{define "listhead"}}<div class="frow-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}

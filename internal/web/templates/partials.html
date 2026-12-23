@@ -54,35 +54,6 @@
 
 {{define "pills"}}{{if .Critical}}<span class="pill sev-critical" title="{{count .Critical "faille critique" "failles critiques"}}">{{.Critical}}</span>{{end}}{{if .High}}<span class="pill sev-high" title="{{count .High "faille haute" "failles hautes"}}">{{.High}}</span>{{end}}{{if .Medium}}<span class="pill sev-medium" title="{{count .Medium "faille moyenne" "failles moyennes"}}">{{.Medium}}</span>{{end}}{{if .Low}}<span class="pill sev-low" title="{{count .Low "faille basse" "failles basses"}}">{{.Low}}</span>{{end}}{{if .Unknown}}<span class="pill sev-unknown" title="{{count .Unknown "faille de gravité inconnue" "failles de gravité inconnue"}}">{{.Unknown}}</span>{{end}}{{if not .Total}}<span class="muted">aucune</span>{{end}}{{end}}
 
-{{define "filters"}}<form class="filters" hx-get="/findings" hx-target="#findings-table" hx-swap="outerHTML"
-  hx-trigger="change, input from:#q delay:300ms, submit" hx-push-url="false">
-  {{if .Filter.TargetID}}<input type="hidden" name="target" value="{{.Filter.TargetID}}">{{end}}
-  {{if not .Filter.Since.IsZero}}<input type="hidden" name="since" value="{{sinceDays .Filter.Since}}">{{end}}
-  <input id="q" type="search" name="q" value="{{.Filter.Query}}" placeholder="CVE, paquet, résumé…" aria-label="Chercher">
-  <select name="severity" aria-label="Sévérité">
-    <option value="">Toutes sévérités</option>
-    {{$cur := .Filter.Severity}}{{range severities}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{sevLabel .}}</option>{{end}}
-  </select>
-  <label><input type="checkbox" name="fixable" value="1" {{if .Filter.FixableOnly}}checked{{end}}> avec correctif</label>
-  <details class="more-filters"{{if or .Filter.Priority .Filter.KEVOnly .Filter.Dismissed (ne .Filter.Relevance "relevant")}} open{{end}}><summary>Plus de filtres</summary>
-  <div>
-  <select name="relevance" aria-label="Pertinence" title="Pertinence : la faille est-elle réellement atteignable ici ?">
-    {{$r := .Filter.Relevance}}
-    <option value="relevant" {{if eq $r "relevant"}}selected{{end}}>Pertinentes</option>
-    <option value="noise" {{if eq $r "noise"}}selected{{end}}>Masquées (bruit)</option>
-    <option value="unlikely" {{if eq $r "unlikely"}}selected{{end}}>Probablement non atteignables</option>
-    <option value="unused" {{if eq $r "unused"}}selected{{end}}>Non utilisées</option>
-    <option value="all" {{if eq $r ""}}selected{{end}}>Toutes</option>
-  </select>
-  <select name="priority" aria-label="Priorité">
-    <option value="">Toutes priorités</option>
-    {{$p := .Filter.Priority}}{{range priorities}}<option value="{{.}}" {{if eq . $p}}selected{{end}}>{{.}} et plus</option>{{end}}
-  </select>
-  <label><input type="checkbox" name="kev" value="1" {{if .Filter.KEVOnly}}checked{{end}}> exploitées</label>
-  <label title="Faux positifs, risques acceptés et reports en cours"><input type="checkbox" name="dismissed" value="1" {{if .Filter.Dismissed}}checked{{end}}> écartées</label>
-  </div></details>
-</form>{{end}}
-
 {{define "triagecell"}}{{if ne .Status "open"}}<span class="st st-{{.Status}}" {{if .Note}}title="{{.Note}}"{{end}}>{{statusLabel .Status}}{{if eq .Status "postponed"}} jusqu'au {{date .Until}}{{end}}</span>{{if .Note}}<div class="muted small note">{{.Note}}</div>{{end}}{{end}}
 <details class="triage-menu"{{if .Error}} open{{end}}><summary>{{if eq .Status "open"}}suivre…{{else}}changer…{{end}}</summary>
 {{if .Error}}{{template "triageform" .}}{{else}}<div hx-get="/triage/form?target={{queryEsc .TargetID}}&amp;vuln={{queryEsc .VulnID}}" hx-trigger="intersect once" hx-swap="outerHTML"><span class="muted small">…</span></div>{{end}}
@@ -121,11 +92,11 @@
 {{end}}
 {{if ge (len .Rows.Findings) .Filter.Limit}}<p class="muted small">Seules les {{.Filter.Limit}} premières lignes sont prises en compte ; affinez les filtres.</p>{{end}}
 {{else if .Rows.Groups}}
-<div class="flist">
-<div class="frow-head" aria-hidden="true"><span>Faille</span><span>Où</span><span>Gravité</span><span>Correctif</span></div>
+<div class="flist dg{{if .Filter.TargetID}} of-target{{end}}">
+{{if .List.Heads}}{{template "listhead" .List}}{{else}}<div class="frow-head" aria-hidden="true"><span class="c-faille">Faille</span><span class="c-paquet">Paquet</span><span class="c-ou">Où</span><span class="c-gravite">Gravité</span><span class="c-priorite">Priorité</span><span class="c-correctif">Correctif</span><span class="c-vue">Vue</span></div>{{end}}
 {{template "findingrows" .}}
 </div>
-{{else}}<p class="empty">Aucune faille ne correspond.</p>{{end}}
+{{else}}<div class="dg-empty"><p class="empty">Aucune faille ne correspond.</p>{{with .List.Bar.Clear}}<p><a class="btn secondary" href="{{.}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-swap="outerHTML">Effacer les filtres</a></p>{{end}}</div>{{end}}
 </div>{{end}}
 
 {{/* familyrow : plusieurs failles du même paquet, à la même version, repliées en une ligne
@@ -134,10 +105,13 @@
 {{define "familyrow"}}{{$g := .Group}}{{$f := $g.First}}
 <details class="frow frow-family family-{{$g.Family}} prio-{{$f.Level}}">
   <summary>
-    <span class="f-what">{{if eq $g.Family "kernel"}}Noyau{{else}}Paquet{{end}} <code>{{$f.Package}}</code> <b>{{$g.Rows}}</b> {{plural $g.Rows "faille" "failles"}}{{if $g.New}}<span class="new">nouveau</span>{{end}}{{if $g.Tracked}}<span class="tracked" title="Suivi enregistré">{{$g.Tracked}} {{plural $g.Tracked "suivie" "suivies"}}</span>{{end}}</span>
-    <span class="f-where">{{if .HideTarget}}<code>{{$f.Version}}</code>{{else}}{{join $g.Targets ", "}}{{end}}</span>
-    <span class="f-sev"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span></span>
-    <span class="f-fix">{{if $g.Fixable}}<span class="fix">{{$g.Fixable}} {{plural $g.Fixable "corrigée" "corrigées"}} en amont</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
+    <span class="f-what c-faille"><b>{{$g.Rows}}</b> {{plural $g.Rows "faille" "failles"}}{{if $g.New}}<span class="new">nouveau</span>{{end}}{{if $g.Tracked}}<span class="tracked" title="Suivi enregistré">{{$g.Tracked}} {{plural $g.Tracked "suivie" "suivies"}}</span>{{end}}</span>
+    <span class="f-pkg c-paquet">{{if eq $g.Family "kernel"}}Noyau{{else}}Paquet{{end}} <code>{{$f.Package}}</code></span>
+    <span class="f-where c-ou">{{if .HideTarget}}<code>{{$f.Version}}</code>{{else}}{{join $g.Targets ", "}}{{end}}</span>
+    <span class="f-sev c-gravite"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span></span>
+    <span class="f-prio c-priorite"><span class="prio prio-{{$f.Level}}" title="Priorité sur 100 (la plus haute des failles repliées)">{{$f.Level}} <b>{{$f.Priority}}</b></span></span>
+    <span class="f-fix c-correctif">{{if $g.Fixable}}<span class="fix">{{$g.Fixable}} {{plural $g.Fixable "corrigée" "corrigées"}} en amont</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
+    <span class="f-seen c-vue">{{ago $f.FirstSeen}}</span>
   </summary>
   <div class="f-more">
     {{if eq $g.Family "kernel"}}<p class="f-summary">Failles du noyau qui tourne, regroupées : un seul geste les traite, une mise à jour du noyau suivie d'un redémarrage, ou rien avant le prochain noyau de la distribution. Voir <a href="/correctifs">À faire</a>. Les failles du noyau exploitées en vrai restent des lignes à part.</p>{{else}}<p class="f-summary">Failles de ce paquet sans correctif publié, regroupées : rien à faire avant une version corrigée, sinon remplacer ou retirer le paquet. Les failles exploitées en vrai restent des lignes à part.</p>{{end}}
@@ -152,11 +126,13 @@
 {{range .Rows.Groups}}{{$f := .First}}{{if .Family}}{{template "familyrow" (familyRow . $hideTarget)}}{{else}}
 <details class="frow prio-{{$f.Level}}">
   <summary>
-    <span class="f-what"><a href="/vulns/{{pathEsc $f.VulnID}}">{{if $f.CVEs}}{{index $f.CVEs 0}}{{else}}{{$f.VulnID}}{{end}}</a>
-      <code>{{$f.Package}}</code>{{if .New}}<span class="new">nouveau</span>{{end}}{{if .Tracked}}<span class="tracked" title="Suivi enregistré">{{if eq .Count 1}}{{statusLabel $f.Status}}{{else}}{{.Tracked}}/{{.Count}} {{plural .Tracked "suivie" "suivies"}}{{end}}</span>{{end}}</span>
-    <span class="f-where">{{if $hideTarget}}<code>{{$f.Version}}</code>{{else}}{{if $f.CoolifyName}}{{$f.CoolifyName}}{{else}}{{$f.TargetName}}{{end}}{{if .More}} <span class="muted">+{{.More}}</span>{{end}}{{end}}</span>
-    <span class="f-sev"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span>{{if $f.KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée</span>{{end}}</span>
-    <span class="f-fix">{{if $f.Fixed}}<span class="fix">→ {{$f.Fixed}}</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
+    <span class="f-what c-faille"><a href="/vulns/{{pathEsc $f.VulnID}}">{{if $f.CVEs}}{{index $f.CVEs 0}}{{else}}{{$f.VulnID}}{{end}}</a>{{if .New}}<span class="new">nouveau</span>{{end}}{{if .Tracked}}<span class="tracked" title="Suivi enregistré">{{if eq .Count 1}}{{statusLabel $f.Status}}{{else}}{{.Tracked}}/{{.Count}} {{plural .Tracked "suivie" "suivies"}}{{end}}</span>{{end}}</span>
+    <span class="f-pkg c-paquet" title="{{$f.Package}} {{$f.Version}}"><code>{{$f.Package}}</code></span>
+    <span class="f-where c-ou">{{if $hideTarget}}<code>{{$f.Version}}</code>{{else}}{{if $f.CoolifyName}}{{$f.CoolifyName}}{{else}}{{$f.TargetName}}{{end}}{{if .More}} <span class="muted">+{{.More}}</span>{{end}}{{end}}</span>
+    <span class="f-sev c-gravite"><span class="sev {{sevClass $f.Severity}}">{{sevLabel $f.Severity}}{{if $f.Score}} <b>{{score $f.Score}}</b>{{end}}</span>{{if $f.KEV}}<span class="tag tag-kev" title="Catalogue KEV de la CISA : exploitée en conditions réelles">exploitée</span>{{end}}</span>
+    <span class="f-prio c-priorite"><span class="prio prio-{{$f.Level}}" title="Score de priorité sur 100">{{$f.Level}} <b>{{$f.Priority}}</b></span></span>
+    <span class="f-fix c-correctif">{{if $f.Fixed}}<span class="fix">→ {{$f.Fixed}}</span>{{else}}<span class="muted">pas de correctif</span>{{end}}</span>
+    <span class="f-seen c-vue">{{ago $f.FirstSeen}}</span>
   </summary>
   <div class="f-more">
     {{if $f.Summary}}<p class="f-summary">{{$f.Summary}}</p>{{end}}

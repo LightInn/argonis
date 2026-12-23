@@ -134,7 +134,7 @@ func New(st *store.Store, password, version string) (*Server, error) {
 		s.pages[page] = t
 	}
 	// Les fragments htmx n'ont besoin que des partiels.
-	t, err := template.New("").Funcs(funcs).Funcs(s.serverFuncs()).ParseFS(templateFS, "templates/partials.html")
+	t, err := template.New("").Funcs(funcs).Funcs(s.serverFuncs()).ParseFS(templateFS, "templates/partials.html", "templates/list.html")
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func New(st *store.Store, password, version string) (*Server, error) {
 // qui lisent l'état du serveur (serverFuncs).
 func parsePage(page string, own template.FuncMap) (*template.Template, error) {
 	return template.New("").Funcs(funcs).Funcs(own).
-		ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+page+".html")
+		ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/list.html", "templates/"+page+".html")
 }
 
 // serverFuncs : les fonctions des gabarits qui lisent l'état du serveur.
@@ -844,6 +844,7 @@ func (s *Server) findingsPage(r *http.Request, f store.FindingFilter, q url.Valu
 type findingsData struct {
 	Filter store.FindingFilter
 	Rows   rowPage
+	List   gridView
 	Now    time.Time
 }
 
@@ -859,7 +860,13 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := findingsData{Filter: f, Rows: rows, Now: time.Now()}
+	now := time.Now()
+	d := findingsData{Filter: f, Rows: rows, Now: now}
+	path := "/failles"
+	if f.TargetID != "" {
+		path = "/targets/" + url.PathEscape(f.TargetID)
+	}
+	d.List = findingView(path, listQuery(r.Context(), q, findingParams), f, &findingFacets{}, rows.Sev, now)
 	if q.Get("rows") == "1" {
 		s.renderCached(w, r, key, "partials", "findingrows", d)
 		return
@@ -877,6 +884,7 @@ type targetData struct {
 	Target      store.TargetSummary
 	Filter      store.FindingFilter
 	Rows        rowPage
+	List        gridView
 	Now         time.Time
 	Actions     []store.Action // ce qu'il y a à faire sur cette cible
 	// Services : sur une machine, les services installés hors conteneur, d'un regard : List (dans
@@ -887,6 +895,7 @@ type targetData struct {
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -933,7 +942,14 @@ func (s *Server) target(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, OriginWhy: t.OriginWhy(), Topology: topo, Target: t, Filter: f, Rows: rows, Now: time.Now(), Actions: plan.Actions, Services: svcs})
+	now := time.Now()
+	facets, err := s.facetsOf(r.Context(), t.ID, now)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	list := findingView("/targets/"+url.PathEscape(t.ID), listQuery(r.Context(), q, findingParams), f, facets, rows.Sev, now)
+	s.renderCached(w, r, key, "target", "layout", targetData{Tab: pageProjets, Version: s.Version, Criticality: crit, OriginSet: ov, OriginWhy: t.OriginWhy(), Topology: topo, Target: t, Filter: f, Rows: rows, List: list, Now: now, Actions: plan.Actions, Services: svcs})
 }
 
 type vulnData struct {
@@ -944,6 +960,7 @@ type vulnData struct {
 	Vuln     store.Vuln
 	Filter   store.FindingFilter
 	Rows     rowPage
+	List     gridView // vide : la fiche liste ses constats sans barre
 	Now      time.Time
 
 	Stage     string   // l'étape du constat le moins avancé : c'est lui qui reste à faire
@@ -1096,7 +1113,6 @@ var funcs = template.FuncMap{
 	"elapsed":      elapsed,
 	"changed":      changed,
 	"actionRows":   actionRows,
-	"focusCard":    focusCard,
 	"dayLabel":     dayLabel,
 	"count":        count,
 	"today":        func() string { return time.Now().Format(time.DateOnly) },

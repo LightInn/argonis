@@ -12,6 +12,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/relevance"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/web/grid"
 )
 
 // overviewData alimente la vue d'ensemble : ce qu'il y a à faire, pas la liste des failles.
@@ -505,7 +506,11 @@ type faillesData struct {
 	Filter   store.FindingFilter
 	Filtered bool // un filtre réduit la liste : le titre dit « correspondent »
 	Rows     rowPage
-	Now      time.Time
+	List     gridView
+	// Noise, Dismissed : les failles des onglets « Bruit » et « Écartées », dites au pied de la
+	// liste avec les mêmes nombres.
+	Noise, Dismissed int
+	Now              time.Time
 }
 
 // filtered : la liste est réduite par un filtre autre que la pertinence par défaut.
@@ -514,7 +519,18 @@ func filtered(f store.FindingFilter) bool {
 		f.Dismissed || !f.Since.IsZero() || f.Relevance != relevance.Relevant
 }
 
+// canonicalURL : une liste redemandée par le formulaire « + Filtre » (ajout, op, v) donne à
+// htmx l'adresse propre de la vue, celle qu'on met en favori.
+func canonicalURL(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if r.Header.Get("HX-Request") == "true" && q.Has("ajout") {
+		st := grid.State{Path: r.URL.Path, Query: listQuery(r.Context(), q, findingParams)}
+		w.Header().Set("HX-Push-Url", st.Canonical(findingSchema(nil, time.Now()).Parse(q)))
+	}
+}
+
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -527,7 +543,7 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := filterFrom(q)
-	rows, err := s.rowsWithFocus(r, f, q, true)
+	rows, err := s.findingRows(r, f, q)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -537,7 +553,16 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Filtered: filtered(f), Rows: rows, Now: time.Now()}
+	now := time.Now()
+	facets, err := s.facetsOf(ctx, "", now)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Rows: rows, Now: now}
+	d.List = findingView("/failles", listQuery(ctx, q, findingParams), f, facets, rows.Sev, now)
+	d.Noise, d.Dismissed = facets.counts[presetNoise], facets.counts[presetDismissed]
+	d.Filtered = filtered(f) || len(d.List.Bar.Chips) > 0
 	s.renderCached(w, r, key, pageFailles, "layout", d)
 }
 

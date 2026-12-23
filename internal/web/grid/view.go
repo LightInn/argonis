@@ -1,0 +1,256 @@
+package grid
+
+import (
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// Ce que les gabarits lisent : presets, puces, menus « + Filtre » et en-têtes triables. Tout est
+// en champs : aucune méthode n'est appelée depuis un gabarit.
+
+// State : la liste affichée, son adresse et ses paramètres.
+type State struct {
+	Path  string
+	Query url.Values
+}
+
+// transient : ce qui ne survit pas à un changement de vue (pagination, formulaire « + Filtre »).
+var transient = []string{"offset", "rows", paramAdd, paramOp, paramValue}
+
+// Href : l'adresse de la liste après retrait de drop puis ajout de set.
+func (st State) Href(set url.Values, drop ...string) string {
+	v := url.Values{}
+	for k, vs := range st.Query {
+		if slices.Contains(drop, k) || slices.Contains(transient, k) {
+			continue
+		}
+		for _, x := range vs {
+			if x != "" {
+				v.Add(k, x)
+			}
+		}
+	}
+	for k, vs := range set {
+		for _, x := range vs {
+			if x != "" {
+				v.Add(k, x)
+			}
+		}
+	}
+	if len(v) == 0 {
+		return st.Path
+	}
+	return st.Path + "?" + v.Encode()
+}
+
+// Canonical : l'adresse de la vue telle que le moteur l'a comprise (règles écrites en f).
+func (st State) Canonical(rules []Rule) string {
+	set := url.Values{}
+	for _, r := range rules {
+		set.Add(ParamFilter, r.Param())
+	}
+	return st.Href(set, ParamFilter)
+}
+
+// Preset : une vue toute faite. Set donne les paramètres qui la définissent ; Count, son
+// nombre de lignes (-1 : non compté).
+type Preset struct {
+	Label string
+	Set   url.Values
+	Count int
+}
+
+// Tab : un preset prêt à afficher.
+type Tab struct {
+	Label, Href string
+	Count       int
+	Counted, On bool
+}
+
+// Tabs : les presets. L'onglet allumé est celui dont les paramètres sont exactement ceux de
+// l'adresse, parmi les paramètres que les presets définissent : une recherche ou un filtre
+// ajouté le laisse allumé. Choisir un preset garde la recherche et le tri.
+func (st State) Tabs(presets []Preset) []Tab {
+	var own []string
+	for _, p := range presets {
+		for k := range p.Set {
+			if !slices.Contains(own, k) {
+				own = append(own, k)
+			}
+		}
+	}
+	out := make([]Tab, len(presets))
+	for i, p := range presets {
+		on := true
+		for _, k := range own {
+			on = on && st.Query.Get(k) == p.Set.Get(k)
+		}
+		drop := append([]string{ParamFilter}, own...)
+		out[i] = Tab{Label: p.Label, Href: st.Href(p.Set, drop...), Count: p.Count, Counted: p.Count >= 0, On: on}
+	}
+	return out
+}
+
+// Chip : un filtre actif, avec le lien qui le retire.
+type Chip struct{ Field, Op, Value, Remove string }
+
+// opLabels : les opérateurs tels qu'on les lit.
+var opLabels = map[string]string{Is: "est", Not: "n'est pas", Has: "contient", Min: "au moins", Max: "au plus"}
+
+// Chips : les règles actives, une puce par champ et opérateur.
+func (s Schema[T]) Chips(st State, rules []Rule) []Chip {
+	var out []Chip
+	var seen [][2]string
+	for _, r := range rules {
+		k := [2]string{r.Field, r.Op}
+		if slices.Contains(seen, k) {
+			continue
+		}
+		seen = append(seen, k)
+		f, _ := s.Field(r.Field)
+		var values []string
+		rest := url.Values{}
+		for _, o := range rules {
+			if o.Field == r.Field && o.Op == r.Op {
+				values = append(values, f.choiceLabel(o.Value))
+			} else {
+				rest.Add(ParamFilter, o.Param())
+			}
+		}
+		out = append(out, Chip{Field: f.Label, Op: opLabels[r.Op], Value: strings.Join(values, ", "), Remove: st.Href(rest, ParamFilter)})
+	}
+	return out
+}
+
+func (f Field[T]) choiceLabel(value string) string {
+	i := slices.IndexFunc(f.Choices, func(c Choice) bool { return c.Value == value })
+	if i < 0 {
+		return value
+	}
+	return f.Choices[i].Label
+}
+
+// Hidden : un champ caché de formulaire.
+type Hidden struct{ Name, Value string }
+
+// Hidden : les paramètres à conserver quand un formulaire redemande la liste, hors drop.
+func (st State) Hidden(drop ...string) []Hidden {
+	var out []Hidden
+	for k, vs := range st.Query {
+		if slices.Contains(drop, k) || slices.Contains(transient, k) {
+			continue
+		}
+		for _, v := range vs {
+			if v != "" {
+				out = append(out, Hidden{k, v})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Hidden) int { return strings.Compare(a.Name+a.Value, b.Name+b.Value) })
+	return out
+}
+
+// MenuChoice : une valeur à cocher.
+type MenuChoice struct {
+	Value, Label string
+	On           bool
+}
+
+// Menu : le menu « + Filtre » d'un champ.
+type Menu struct {
+	Key, Label      string
+	Choices         []MenuChoice // Enum
+	Text, Number    bool
+	Value           string   // Text et Number : la valeur en place
+	Negated, Atmost bool     // Enum : « n'est pas » ; Number : « au plus »
+	Keep            []Hidden // les autres paramètres et les règles des autres champs
+	Active          bool
+}
+
+// Menus : un menu par champ filtrable. Un Enum sans valeur proposée n'en a pas.
+func (s Schema[T]) Menus(st State, rules []Rule) []Menu {
+	keep := st.Hidden(ParamFilter)
+	var out []Menu
+	for _, f := range s {
+		if f.Kind == Enum && len(f.Choices) == 0 {
+			continue
+		}
+		m := Menu{Key: f.Key, Label: f.Label, Text: f.Kind == Text, Number: f.Kind == Number, Keep: slices.Clone(keep)}
+		var mine []string
+		for _, r := range rules {
+			if r.Field != f.Key {
+				m.Keep = append(m.Keep, Hidden{ParamFilter, r.Param()})
+				continue
+			}
+			mine = append(mine, r.Value)
+			m.Active = true
+			m.Negated = r.Op == Not
+			m.Atmost = r.Op == Max
+			m.Value = r.Value
+		}
+		for _, c := range f.Choices {
+			m.Choices = append(m.Choices, MenuChoice{c.Value, c.Label, slices.Contains(mine, c.Value)})
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// Head : l'en-tête d'une colonne.
+type Head struct {
+	Key, Label, Class string
+	Href              string // "" : la colonne ne se trie pas
+	Dir               int    // 1 croissant, -1 décroissant, 0 pas de tri sur cette colonne
+}
+
+// Column : une colonne d'un tableau, et le champ qui la trie ("" : aucun).
+type Column struct{ Key, Label, Field string }
+
+// Heads : les en-têtes. Un premier clic trie dans le sens utile (les mesures de la plus
+// grande à la plus petite, le texte de A à Z), le suivant l'inverse, le troisième revient à
+// l'ordre de la liste.
+func (s Schema[T]) Heads(st State, order Sort, cols []Column) []Head {
+	out := make([]Head, len(cols))
+	for i, c := range cols {
+		h := Head{Key: c.Key, Label: c.Label, Class: "c-" + c.Key}
+		f, ok := s.Field(c.Field)
+		if !ok {
+			out[i] = h
+			continue
+		}
+		first := c.Field
+		if f.Kind == Number || f.Num != nil && f.Kind == Enum {
+			first = "-" + c.Field
+		}
+		next := first
+		if order.Key == c.Field {
+			h.Dir = 1
+			current := c.Field
+			if order.Desc {
+				h.Dir, current = -1, "-"+c.Field
+			}
+			next = ""
+			if current == first {
+				if next = "-" + c.Field; order.Desc {
+					next = c.Field
+				}
+			}
+		}
+		h.Href = st.Href(url.Values{ParamSort: {next}}, ParamSort)
+		out[i] = h
+	}
+	return out
+}
+
+// Bar : tout ce qu'un gabarit lit pour la barre d'une liste.
+type Bar struct {
+	Path     string
+	Tabs     []Tab
+	Chips    []Chip
+	Menus    []Menu
+	Query    string   // la recherche libre
+	Keep     []Hidden // à conserver quand la recherche redemande la liste
+	Clear    string   // "" : aucun filtre à effacer
+	Sortable []Head
+}

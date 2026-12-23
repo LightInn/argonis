@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
 )
 
@@ -41,6 +42,9 @@ func (g findingGroup) Hidden() int {
 	}
 	return g.Count - len(g.Members)
 }
+
+// focusDays : « nouvelles » veut dire apparues depuis une semaine.
+const focusDays = 7
 
 // Familles repliées dans la liste des failles (findingGroup.Family).
 const (
@@ -148,94 +152,36 @@ type rowPage struct {
 	Total    int             // failles en tout (une par faille, paquet et version), toutes pages comprises
 	Lines    int             // lignes en tout : une famille repliée compte pour une
 	More     string          // adresse de la page suivante ("" : c'est la dernière)
-	Focus    *rowFocus       // ce qui mérite un regard d'abord (liste complète, première page)
-}
-
-// rowFocus : les lignes qui méritent un regard avant le reste du registre, comptées dans le
-// même passage que la page. Une ligne entre dans une catégorie dès qu'un de ses constats y
-// entre ; les exemples sont les premières lignes vues, donc les plus prioritaires.
-type rowFocus struct {
-	New, Exploited, Waiting focusSet
-}
-
-type focusSet struct {
-	N  int
-	Ex []store.Finding // trois au plus
-}
-
-// focusView : une carte du regard (gabarit focusset) : la catégorie, ses libellés et le lien
-// vers la liste filtrée.
-type focusView struct {
-	Set                   focusSet
-	One, Many, Href, None string
-}
-
-func focusCard(s focusSet, one, many, href, none string) focusView {
-	return focusView{s, one, many, href, none}
-}
-
-// Any : au moins une catégorie a des lignes.
-func (f *rowFocus) Any() bool { return f != nil && f.New.N+f.Exploited.N+f.Waiting.N > 0 }
-
-const (
-	focusNew uint8 = 1 << iota
-	focusExploited
-	focusWaiting
-	focusDays    = 7 // « nouvelles » : apparues depuis une semaine
-	focusExample = 3
-)
-
-func (s *focusSet) add(x *store.Finding) {
-	s.N++
-	if len(s.Ex) < focusExample {
-		s.Ex = append(s.Ex, *x)
-	}
-}
-
-// count range un constat dans les catégories où sa ligne n'est pas encore comptée ; flags dit
-// celles où elle l'est déjà.
-func (f *rowFocus) count(x *store.Finding, flags uint8, since time.Time) uint8 {
-	if flags&focusNew == 0 && x.FirstSeen.After(since) {
-		f.New.add(x)
-		flags |= focusNew
-	}
-	if flags&focusExploited == 0 && x.KEV {
-		f.Exploited.add(x)
-		flags |= focusExploited
-	}
-	if flags&focusWaiting == 0 && x.Fixed == "" {
-		f.Waiting.add(x)
-		flags |= focusWaiting
-	}
-	return flags
+	Sev      sevCounts       // les failles de la liste par gravité, toutes pages comprises
 }
 
 // findingRows lit une page de la liste des failles. Hors de la vue du bruit, la page se compte
 // en lignes regroupées, pas en constats : une faille présente sur vingt cibles tient en une
 // ligne, et ne revient pas à la page suivante ; une famille (le noyau d'une machine) aussi.
+// Les règles et le tri de l'adresse (f, tri) s'ajoutent au filtre du store.
 func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Values) (rowPage, error) {
-	return s.rowsWithFocus(r, f, q, false)
-}
-
-// rowsWithFocus : findingRows, et pour la première page de la liste complète (focus), ce qui
-// mérite un regard d'abord, compté pendant le premier passage.
-func (s *Server) rowsWithFocus(r *http.Request, f store.FindingFilter, q url.Values, focus bool) (rowPage, error) {
 	now := time.Now()
+	schema := findingSchema(nil, now)
+	match := schema.Matcher(schema.Parse(q))
+	each := func(fn func(*store.Finding)) error {
+		return s.Store.EachFinding(r.Context(), f, func(x *store.Finding) {
+			if match == nil || match(x) {
+				fn(x)
+			}
+		})
+	}
 	if isNoiseView(f.Relevance) {
-		fs, more, err := s.findingsPage(r, f, q)
-		return rowPage{Findings: fs, More: more}, err
+		return s.noiseRows(r, f, q, match, each)
 	}
 	want, off := f.Limit, f.Offset
 	g := newRowGrouper(off, want, now)
 	g.fold = q.Get("fold") != "0"
-	if focus && off == 0 && !filtered(f) {
-		g.out.Focus = &rowFocus{}
-	}
-	if err := s.Store.EachFinding(r.Context(), f, g.count); err != nil {
+	g.sort = sorter(schema, q)
+	if err := each(g.count); err != nil {
 		return rowPage{}, err
 	}
 	g.start()
-	if err := s.Store.EachFinding(r.Context(), f, g.add); err != nil {
+	if err := each(g.add); err != nil {
 		return rowPage{}, err
 	}
 	p := g.out
@@ -251,6 +197,21 @@ func (s *Server) rowsWithFocus(r *http.Request, f store.FindingFilter, q url.Val
 	return p, nil
 }
 
+// noiseRows : la vue du bruit liste les constats, que le gabarit range par paquet.
+func (s *Server) noiseRows(r *http.Request, f store.FindingFilter, q url.Values, match func(*store.Finding) bool, each func(func(*store.Finding)) error) (rowPage, error) {
+	if match == nil {
+		fs, more, err := s.findingsPage(r, f, q)
+		return rowPage{Findings: fs, More: more}, err
+	}
+	var out []store.Finding
+	err := each(func(x *store.Finding) {
+		if len(out) < f.Limit {
+			out = append(out, *x)
+		}
+	})
+	return rowPage{Findings: out}, err
+}
+
 var groupSeed = maphash.MakeSeed()
 
 // rowGrouper forme, en deux passages sur des constats triés par priorité, les lignes [lo, hi)
@@ -263,11 +224,16 @@ type rowGrouper struct {
 	fold   bool // replier les familles
 	now    time.Time
 	h      maphash.Hash
-	seen   map[uint64]uint8 // toutes les failles vues ; au premier passage, les catégories du regard où elles comptent
-	page   map[uint64]int   // les failles montrées seules sur la page, et leur rang dans la page
+	seen   map[uint64]struct{} // toutes les failles vues
+	page   map[uint64]int      // les failles montrées seules sur la page, et leur rang dans la page
 	fams   map[uint64]famState
-	since  time.Time // début de la semaine des « nouvelles »
 	out    rowPage
+
+	// Tri autre que la priorité : le premier passage relève les lignes, le second les place à
+	// leur rang (sort nil : dans l'ordre où elles arrivent).
+	sort  *rowSorter
+	seeds []lineSeed
+	ranks map[uint64]int
 }
 
 // famState : une famille candidate, ses failles distinctes (premier passage) puis sa ligne.
@@ -282,8 +248,7 @@ func newRowGrouper(off, n int, now time.Time) *rowGrouper {
 	n = max(n, 0)
 	g := &rowGrouper{
 		lo: off, hi: off + n, now: now, fold: true,
-		seen: make(map[uint64]uint8, 1024), page: make(map[uint64]int, n), fams: make(map[uint64]famState),
-		since: now.AddDate(0, 0, -focusDays),
+		seen: make(map[uint64]struct{}, 1024), page: make(map[uint64]int, n), fams: make(map[uint64]famState),
 	}
 	g.h.SetSeed(groupSeed)
 	return g
@@ -314,38 +279,44 @@ func (g *rowGrouper) pkgKey(x *store.Finding) uint64 {
 	return g.h.Sum64()
 }
 
-// count : premier passage. Il range aussi chaque faille dans les catégories du regard : une
-// faille y entre dès qu'un de ses constats y entre.
+// count : premier passage. Il compte les failles de chaque famille candidate et de chaque
+// gravité.
 func (g *rowGrouper) count(x *store.Finding) {
 	k := g.rowKey(x)
-	flags, seen := g.seen[k]
-	if g.out.Focus != nil {
-		fl := g.out.Focus.count(x, flags, g.since)
-		if fl != flags || !seen {
-			g.seen[k] = fl
-		}
-	} else if !seen {
-		g.seen[k] = 0
-	}
-	if seen {
+	if _, seen := g.seen[k]; seen {
 		return
 	}
+	g.seen[k] = struct{}{}
+	if i := osv.SeverityRank(x.Severity); i < len(g.out.Sev) {
+		g.out.Sev[i]++
+	}
+	var fk uint64
 	if fam := familyOf(x); fam != "" && g.fold {
-		k := g.familyKey(x, fam)
-		st := g.fams[k]
+		fk = g.familyKey(x, fam)
+		st := g.fams[fk]
 		st.fam = fam
 		st.rows++
-		g.fams[k] = st
+		g.fams[fk] = st
+	}
+	if g.sort != nil {
+		g.seeds = append(g.seeds, lineSeed{row: k, family: fk, key: g.sort.field.Value(x)})
 	}
 }
 
-// start : entre les deux passages, ne garde que les familles assez nombreuses pour se replier.
+// start : entre les deux passages, ne garde que les familles assez nombreuses pour se replier,
+// et place les lignes quand un tri est demandé.
 func (g *rowGrouper) start() {
 	clear(g.seen)
 	for k, st := range g.fams {
 		if st.rows < familyMin[st.fam] {
 			delete(g.fams, k)
 		}
+	}
+	if g.sort != nil {
+		g.ranks = g.sort.rankLines(g.seeds, g.fams)
+		g.seeds = nil
+		g.out.Lines = len(g.ranks)
+		g.out.Groups = make([]findingGroup, max(min(g.hi, len(g.ranks))-g.lo, 0))
 	}
 }
 
@@ -369,7 +340,7 @@ func (g *rowGrouper) add(x *store.Finding) {
 	}
 	_, seen := g.seen[k]
 	if !seen {
-		g.seen[k] = 0
+		g.seen[k] = struct{}{}
 		g.out.Total++
 	}
 	if fk, folded := g.family(x); folded {
@@ -379,12 +350,12 @@ func (g *rowGrouper) add(x *store.Finding) {
 	if seen {
 		return // une faille d'une autre page
 	}
-	if !g.line() {
+	i := g.line(k)
+	if i < 0 {
 		return
 	}
-	g.page[k] = len(g.out.Groups)
-	g.out.Groups = append(g.out.Groups, findingGroup{})
-	addTo(&g.out.Groups[len(g.out.Groups)-1], x, g.now, shownMembers)
+	g.page[k] = i
+	addTo(&g.out.Groups[i], x, g.now, shownMembers)
 }
 
 // addFolded range un constat dans sa famille ; row : c'est le premier constat de sa faille.
@@ -398,9 +369,9 @@ func (g *rowGrouper) addFolded(x *store.Finding, fk uint64, row bool) {
 			return // le premier constat de sa faille n'était pas de la famille
 		}
 		st.line = -1
-		if g.line() {
-			st.line = len(g.out.Groups) + 1
-			g.out.Groups = append(g.out.Groups, findingGroup{Family: st.fam})
+		if i := g.line(fk); i >= 0 {
+			st.line = i + 1
+			g.out.Groups[i].Family = st.fam
 		}
 		g.fams[fk] = st
 		if st.line < 0 {
@@ -410,11 +381,22 @@ func (g *rowGrouper) addFolded(x *store.Finding, fk uint64, row bool) {
 	addFamily(&g.out.Groups[st.line-1], x, row, g.now)
 }
 
-// line compte une ligne de plus et dit si elle est sur la page.
-func (g *rowGrouper) line() bool {
+// line donne à la ligne de clé k, rencontrée pour la première fois, sa place dans la page
+// (-1 : elle est sur une autre page).
+func (g *rowGrouper) line(k uint64) int {
+	if g.sort != nil {
+		if id, ok := g.ranks[k]; ok && id >= g.lo && id < g.hi {
+			return id - g.lo
+		}
+		return -1
+	}
 	id := g.out.Lines
 	g.out.Lines++
-	return id >= g.lo && id < g.hi
+	if id < g.lo || id >= g.hi {
+		return -1
+	}
+	g.out.Groups = append(g.out.Groups, findingGroup{})
+	return len(g.out.Groups) - 1
 }
 
 // groupRefs : rowGrouper sur une tranche (tests).

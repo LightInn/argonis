@@ -566,6 +566,30 @@
     K.steps(canvas, { value: data.before ? data.fixes / data.before : 0, c: data.s, h: 22 });
   };
 
+  // Barres fusionnées des gravités d'une liste : les parts bout à bout ; là où deux se
+  // touchent, la trame les mélange sur 18 px au plus (le tiers de la plus petite).
+  K.sevbar = function (c, d) {
+    var W = widthOf(c, 120), H = 10, s = surface(c, W, H), total = d.parts.reduce(function (a, b) { return a + b; }, 0);
+    if (!total) return;
+    var spans = [], x = 0, acc = 0;
+    d.parts.forEach(function (n, i) {
+      if (!n) return;
+      acc += n;
+      var end = Math.round(acc / total * W);
+      spans.push({ x0: x, x1: Math.max(end, x + 2), c: tok(SEV_ORDER[i]) });
+      x = end;
+    });
+    spans.forEach(function (p) { s.rect(p.x0, 0, p.x1 - p.x0, H, p.c); });
+    for (var i = 1; i < spans.length; i++) {
+      var a = spans[i - 1], b = spans[i], half = Math.min(9, Math.floor(Math.min(a.x1 - a.x0, b.x1 - b.x0) / 3));
+      if (half < 2) continue;
+      var mask = atkLevels(2 * half, H, function (px) { return (px + 0.5) / (2 * half); }, 1);
+      for (var yy = 0; yy < H; yy++) for (var xx = 0; xx < 2 * half; xx++) s.px(b.x0 - half + xx, yy, mask[yy * 2 * half + xx] ? b.c : a.c);
+    }
+    appear(s);
+  };
+  var SEV_ORDER = ["crit", "haute", "moy", "basse", "rang"];
+
   // ---------------------------------------------------------------- le pré
   // Un paysage japonisant en pixel art, qui vit : le ciel suit l'heure réelle (aube, jour,
   // crépuscule, nuit), la météo change toutes les trois heures (clair, nuageux, pluie, neige en

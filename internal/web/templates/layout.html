@@ -22,6 +22,7 @@
 <a class="skip" href="#main">Aller au contenu</a>
 <div class="scene" id="scene" hx-preserve="true" aria-hidden="true"></div>
 <p class="sr-only" id="scene-text" hx-preserve="true" aria-live="polite"></p>
+<div class="pageload" id="pageload" aria-hidden="true"></div>
 <main id="main">
 {{with fleetWideOf .}}<p class="folder-scope"><span class="chip"><span>Toute la flotte : {{.}} pas ici</span></span></p>{{end}}
 {{with folderOf .}}<p class="folder-scope">{{if .Folder}}<span class="chip">Dossier <b>{{folderLabel .Folder}}</b> <a href="{{.Clear}}" aria-label="Tous les dossiers" title="Tous les dossiers">×</a></span>{{end}}{{if .Label}} <span class="chip">Étiquette <b>{{.Label}}</b> <a href="{{.ClearLabel}}" aria-label="Toutes les étiquettes" title="Toutes les étiquettes">×</a></span>{{end}}</p>{{end}}
@@ -30,19 +31,18 @@
   <p class="hero-sub">{{if .MissingFolder}}Le dossier a peut-être été renommé ou vidé{{else}}L'étiquette a peut-être été renommée ou retirée{{end}} ; les autres cibles sont toujours là. <a href="{{.ClearAll}}">Tout voir</a>, ou choisir sur la page <a href="/projets?dossier=&amp;etiquette=">Projets</a>.</p>
 </header>{{else}}{{template "content" $}}{{end}}{{else}}{{template "content" .}}{{end}}
 </main>
-{{if and (ne .Tab "pre") (ne .Tab "connexion")}}<nav class="dock" aria-label="Navigation principale" hx-boost="true">
+{{if and (ne .Tab "pre") (ne .Tab "connexion")}}<nav class="dock" aria-label="Navigation principale" hx-boost="true" hx-indicator="#pageload">
   <a class="logo" href="/" aria-label="Argonis, aperçu">{{template "icon" "logo"}}</a>
   <span class="sep" aria-hidden="true"></span>
   <a href="/"{{if eq .Tab "overview"}} aria-current="page"{{end}}>{{template "icon" "overview"}}<span>Aperçu</span></a>
   <a href="/correctifs"{{if eq .Tab "correctifs"}} aria-current="page"{{end}}>{{template "icon" "correctifs"}}<span>À faire</span></a>
-  <a href="/historique"{{if eq .Tab "historique"}} aria-current="page"{{end}} data-fleet>{{template "icon" "historique"}}<span>Historique</span></a>
   <a class="m-only" href="/failles" data-reader-folder hidden{{if eq .Tab "failles"}} aria-current="page"{{end}}>{{template "icon" "failles"}}<span>Failles</span></a>
+  <a class="d-only" href="/failles"{{if eq .Tab "failles"}} aria-current="page"{{end}}>{{template "icon" "failles"}}<span>Failles</span></a>
   <a class="d-only" href="/projets"{{if eq .Tab "projets"}} aria-current="page"{{end}}>{{template "icon" "projets"}}<span>Projets</span></a>
-  {{if eq .Tab "failles"}}<a class="d-only" href="/failles" aria-current="page">{{template "icon" "failles"}}<span>Failles</span></a>
-  {{else if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
-  {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>
-  {{else if eq .Tab "intrusions"}}<a class="d-only" href="/intrusions" aria-current="page">{{template "icon" "intrusions"}}<span>Intrusions</span></a>{{end}}
-  {{if ne .Tab "intrusions"}}<a class="d-only" href="/intrusions" data-intrusions data-fleet hidden>{{template "icon" "intrusions"}}<span>Intrusions</span><i class="badge"></i></a>{{end}}
+  <a href="/historique"{{if eq .Tab "historique"}} aria-current="page"{{end}} data-fleet>{{template "icon" "historique"}}<span>Historique</span></a>
+  <a class="d-only" href="/intrusions" data-intrusions-link data-fleet{{if eq .Tab "intrusions"}} aria-current="page"{{end}}>{{template "icon" "intrusions"}}<span>Intrusions</span><i class="badge" hidden></i></a>
+  {{if eq .Tab "veille"}}<a class="d-only" href="/veille" aria-current="page">{{template "icon" "veille"}}<span>Veille</span></a>
+  {{else if eq .Tab "bumps"}}<a class="d-only" href="/bumps" aria-current="page">{{template "icon" "versions"}}<span>Versions</span></a>{{end}}
   <span class="sep" aria-hidden="true"></span>
   <button type="button" class="d-only" data-palette aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Chercher une page, une cible, une faille">{{template "icon" "search"}}<span class="kbd">⌘K</span></button>
   <button type="button" class="d-only" data-alerts data-fleet aria-haspopup="dialog" aria-label="Alertes">{{template "icon" "alerts"}}<span>Alertes</span><i class="badge" hidden></i></button>

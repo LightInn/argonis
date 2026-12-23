@@ -1,5 +1,20 @@
 # Changelog — Argonis (serveur)
 
+## [0.24.0] - 2026-12-23
+
+### Nouveautés
+
+- **Aperçu :** une rangée de chiffres, chacun menant à son tableau, puis un seul tableau « À traiter » (PR prêtes, urgences, suite, entretien) à la place des sections empilées.
+
+  **Présentation :** les pages prennent toute la largeur, et le paysage vit sur tout l'écran, autour du contenu : bambous, branche aux lanternes, cascade, carpes et barque, qui s'ajoutent aux saisons et à la météo.
+- **Projets :** la page s'ouvre sur le tableau des cibles, filtrable et triable, chargé par tranches. La flotte, les dossiers et les rangements passent dans l'affichage « Groupes et machines ».
+- **Versions et Historique :** « Versions » devient un tableau triable (composant, version, montée, dépôt) au lieu d'un tableau par dépôt ; le journal de l'historique tient en un seul tableau avec ses colonnes.
+- **Listes du tableau de bord :** les vues sont des filtres du tableau. En choisir une pose des puces visibles, que l'on modifie, retire et combine avec les autres. « À faire » tient en un seul tableau, et Intrusions devient un tableau des signaux et des références à valider (cases à cocher comprises), avec les machines dessous. Les anciens liens et favoris restent valables.
+
+### Corrections
+
+- **Présentation :** sur écran large, les formulaires de Réglages prennent la largeur et l'aide passe à côté du champ ; la colonne « Partie » des tableaux de gestes a son en-tête.
+
 ## [0.23.0] - 2026-12-23
 
 ### Nouveautés

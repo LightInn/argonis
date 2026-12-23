@@ -76,6 +76,7 @@
 </div>
 {{if .Groups}}
 <div class="days">
+<div class="jh" aria-hidden="true"><span>Heure</span><span>Événement</span><span>Quoi</span></div>
 {{range $i, $g := .Groups}}<details class="fold day"{{if eq $i 0}} open{{end}}>
   <summary>{{dayLabel .Day}} <span class="cap">{{if .Fixed}}{{count .Fixed "traitée" "traitées"}}{{end}}{{if and .Fixed .New}} · {{end}}{{if .New}}{{count .New "nouvelle" "nouvelles"}}{{end}}{{if not (or .Fixed .New)}}{{count (len .Entries) "événement" "événements"}}{{end}}{{with .Why}} · {{.}}{{end}}</span></summary>
   <ol class="journal">

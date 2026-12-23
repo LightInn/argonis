@@ -11,17 +11,12 @@ type bumpsData struct {
 	Tab     string
 	Version string
 	Bumps   []store.Bump
-	Groups  []bumpGroup
+	Rows    []store.Bump // les montées que l'adresse demande, dans l'ordre demandé
 	Checked time.Time
 	State   string
 	Message string
 	Ignored bool
 	List    gridView
-}
-
-type bumpGroup struct {
-	Title string
-	Bumps []store.Bump
 }
 
 func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
@@ -38,22 +33,7 @@ func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
 	d.State, _ = s.Store.Meta(ctx, store.MetaBumpState)
 	d.Message, _ = s.Store.Meta(ctx, store.MetaBumpMessage)
 	canonicalURL(w, r, bumpParams, bumpSchema(nil).Parse, bumpLegacy)
-	var shown []store.Bump
-	d.List, shown = bumpList(listQuery(ctx, r.URL.Query(), bumpParams), bs)
-	idx := map[string]int{}
-	for _, b := range shown {
-		i, ok := idx[b.Scope]
-		if !ok {
-			i = len(d.Groups)
-			idx[b.Scope] = i
-			title := "Dépôt " + b.Scope
-			if b.Scope == "conteneurs" {
-				title = "Conteneurs en cours d'exécution"
-			}
-			d.Groups = append(d.Groups, bumpGroup{Title: title})
-		}
-		d.Groups[i].Bumps = append(d.Groups[i].Bumps, b)
-	}
+	d.List, d.Rows = bumpList(listQuery(ctx, r.URL.Query(), bumpParams), bs)
 	s.render(w, "bumps", "layout", d)
 }
 

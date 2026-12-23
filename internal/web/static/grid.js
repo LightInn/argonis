@@ -160,6 +160,12 @@
   function facts(row) {
     var out = {}, text = function (s) { var n = $(s, row); return n ? n.textContent.trim() : ""; };
     function add(col, field, value, label) { if (value) out[col] = { field: field, value: value, label: label || value }; }
+    if (row.classList.contains("b-row")) {
+      add("composant", "composant", text(".c-composant code"));
+      add("type", "type", text(".c-type"));
+      add("depot", "depot", text(".c-depot"));
+      return out;
+    }
     if (row.classList.contains("tg-row")) {
       add("cible", "cible", text(".c-cible b"));
       add("projet", "projet", text(".c-projet"));
@@ -195,7 +201,7 @@
     if (fix) add("correctif", "correctif", fix.charAt(0) === "→" ? "oui" : "non", fix.charAt(0) === "→" ? "avec correctif" : "sans correctif");
     return out;
   }
-  var titles = { nature: "la nature", genre: "le genre", faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
+  var titles = { composant: "le composant", type: "le type de montée", depot: "le dépôt", nature: "la nature", genre: "le genre", faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
   function context(row, column, x, y) {
     closeContext();
     // Seuls les champs que cette liste sait filtrer : ceux de « + Filtre », texte ou choix.

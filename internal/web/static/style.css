@@ -508,8 +508,15 @@ ul.feed li:last-child { border-bottom: 0; }
 .switch.on i::after { transform: translateX(18px); background: var(--bg); }
 table.history td { vertical-align: top; }
 /* Historique : le journal replié par jour, le plus récent ouvert. */
-.days { display: grid; gap: 8px; }
+/* Un seul tableau : une tête de colonnes, puis une ligne par jour qui ouvre ses entrées. */
+.days { background: var(--glass); box-shadow: 0 0 0 1px var(--card-line); border-radius: 10px; overflow: clip; }
 .days > * { min-width: 0; } /* une journée ne s'élargit pas à son contenu */
+.days > .day { background: none; box-shadow: none; border-radius: 0; border-bottom: 1px solid var(--line); }
+.days > .day:last-child { border-bottom: 0; }
+.days > .day > summary { align-items: center; min-height: 44px; padding: 8px 22px; background: var(--s1); font-size: 13.5px; }
+.days > .day > ol.journal { margin: 0; }
+.jh { position: sticky; top: 0; z-index: 3; display: grid; grid-template-columns: 64px 170px minmax(0, 1fr); gap: 4px 14px; align-items: center; height: 40px; padding: 0 22px; background: var(--card); border-bottom: 1px solid var(--line); font: 400 11px/16px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--t3); }
+@media (max-width: 760px) { .jh { display: none; } }
 .ev-more { border-top: 1px solid var(--line); }
 .ev-more > summary { padding: 12px 22px; color: var(--t2); }
 .ev-more > table.history { width: 100%; }
@@ -681,9 +688,7 @@ body.pre-page main { max-width: none; padding: 0; position: fixed; inset: 0; poi
 .ov-foot .updatebox { margin: 0 0 0 auto; }
 .ov-foot:empty { display: none; }
 .t-crit { --c: var(--crit); } .t-haute { --c: var(--haute); } .t-moy { --c: var(--moy); } .t-basse { --c: var(--basse); } .t-blue { --c: var(--blue); } .t-lan { --c: var(--lan); }
-table.bumps td.b-ver { white-space: nowrap; }
-table.bumps td.b-act { text-align: right; white-space: nowrap; }
-@media (max-width: 640px) { .c-seen { display: none; } td.wrap-id { overflow-wrap: anywhere; } table.bumps td.b-ver, table.bumps td.b-act { white-space: normal; } table.bumps td.b-act { text-align: left; } }
+@media (max-width: 640px) { .c-seen { display: none; } td.wrap-id { overflow-wrap: anywhere; } }
 
 /* ---- Replis : le détail d'une fiche, fermé par défaut. */
 .folds { display: grid; gap: 10px; margin-top: 48px; }
@@ -1239,6 +1244,17 @@ body.lecture [hx-post]:not(.reader-banner *), body.lecture form[data-passkey-reg
   .tgrid i, .tg-row > span:has(> i:only-child) { display: none; }
   .tgrid em { display: inline; }
 }
+
+/* ---- Versions : une ligne par composant à monter. */
+.tgrid .c-composant { flex: var(--w-composant, 2 1 0); min-width: 0; overflow-wrap: anywhere; }
+.tgrid .c-composant small, .tgrid .c-version small { display: block; color: var(--t3); font: 400 11px/16px var(--mono); }
+.tgrid .c-version small.exposed { color: var(--moy); }
+.tgrid .c-version { flex: var(--w-version, 1.4 1 0); min-width: 0; overflow-wrap: anywhere; }
+.tgrid .c-type { flex: var(--w-type, 0 0 96px); } .tgrid .c-depot { flex: var(--w-depot, 1 1 0); min-width: 0; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tgrid .c-act { flex: 0 0 170px; display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+.tg-row.muted { color: var(--t3); }
+.hide-version .tgrid .c-version, .hide-type .tgrid .c-type, .hide-depot .tgrid .c-depot { display: none; }
+@media (max-width: 640px) { .tgrid .c-composant { flex-basis: 100%; } .tgrid .c-version, .tgrid .c-type, .tgrid .c-depot { flex: 0 1 auto; } .tgrid .c-act { flex: 1 0 100%; justify-content: flex-start; } }
 
 /* ---- Intrusions : une tuile par machine. Le carré à gauche dit l'état, le texte aussi. */
 .mx { display: flex; flex-wrap: wrap; gap: 3px; margin: 0 0 24px; }

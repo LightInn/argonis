@@ -10,25 +10,20 @@
 {{if .Message}}<p class="err-text small">{{.Message}}</p>{{end}}
 <div id="grid">
 {{if .Bumps}}{{template "listbar" .List}}{{end}}
-{{range .Groups}}
-<section>
-<h2 class="section">{{.Title}} <span class="cap">{{len .Bumps}}</span></h2>
-<div class="scroll"><table class="bumps">
-<thead><tr><th>Composant</th><th>Version</th><th></th></tr></thead>
-<tbody>
-{{range .Bumps}}
-<tr{{if .Ignored}} class="muted"{{end}}>
-  <td><code>{{.Name}}</code> <span class="tag bump-{{.Type}}" title="{{.Kind}}">{{.Type}}</span>
-    {{if .File}}<div class="muted small">{{.File}}{{if .Line}}:{{.Line}}{{end}}</div>{{end}}
-    {{if .Notes}}<details class="small"><summary>Ce qui change</summary><pre class="notes">{{.Notes}}</pre></details>{{end}}</td>
-  <td class="b-ver"><code>{{.Current}}</code> → <code class="fix">{{.Latest}}</code>{{if .Floating}}<div class="exposed small">version flottante : épinglez-la</div>{{end}}</td>
-  <td class="small b-act">{{if .URL}}<a href="{{safeURL .URL}}" rel="noreferrer noopener" target="_blank">notes</a>{{else if .SourceURL}}<a href="{{safeURL .SourceURL}}" rel="noreferrer noopener" target="_blank">projet</a>{{end}}
-    <form hx-post="/bumps/ignore" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="ignored" value="{{if .Ignored}}0{{else}}1{{end}}"><button type="submit" class="plain">{{if .Ignored}}rétablir{{else}}écarter{{end}}</button></form></td>
-</tr>
-{{end}}
-</tbody></table></div>
-</section>
-{{end}}
-{{if and .Bumps (not .Groups)}}<div class="dg-empty"><p class="empty">Aucune mise à jour ne correspond.</p><p><a class="btn secondary" href="/bumps">Effacer les filtres</a></p></div>{{else if not .Groups}}<p class="empty">{{if not .Checked.IsZero}}Aucune mise à jour disponible. {{end}}Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors#conn-depots">Réglages, Connecteurs</a>.</p>{{end}}
+{{if .Rows}}<p class="dg-count">{{len .Rows}} {{plural (len .Rows) "mise à jour" "mises à jour"}}</p>
+<div class="tgrid t-bumps">
+  <div class="tg-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .List.Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}<span class="c-act"></span></div>
+  {{range .Rows}}<div class="tg-row b-row{{if .Ignored}} muted{{end}}" tabindex="-1">
+    <span class="c-composant"><code>{{.Name}}</code>
+      {{if .File}}<small>{{.File}}{{if .Line}}:{{.Line}}{{end}}</small>{{end}}
+      {{if .Notes}}<details class="small"><summary>Ce qui change</summary><pre class="notes">{{.Notes}}</pre></details>{{end}}</span>
+    <span class="c-version"><code>{{.Current}}</code> → <code class="fix">{{.Latest}}</code>{{if .Floating}}<small class="exposed">version flottante : épinglez-la</small>{{end}}</span>
+    <span class="c-type"><span class="tag bump-{{.Type}}" title="{{.Kind}}">{{.Type}}</span></span>
+    <span class="c-depot">{{.Scope}}</span>
+    <span class="c-act small">{{if .URL}}<a href="{{safeURL .URL}}" rel="noreferrer noopener" target="_blank">notes</a>{{else if .SourceURL}}<a href="{{safeURL .SourceURL}}" rel="noreferrer noopener" target="_blank">projet</a>{{end}}
+      <form hx-post="/bumps/ignore" hx-swap="none" class="inline"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="ignored" value="{{if .Ignored}}0{{else}}1{{end}}"><button type="submit" class="plain">{{if .Ignored}}rétablir{{else}}écarter{{end}}</button></form></span>
+  </div>{{end}}
+</div>{{end}}
+{{if and .Bumps (not .Rows)}}<div class="dg-empty"><p class="empty">Aucune mise à jour ne correspond.</p><p><a class="btn secondary" href="/bumps">Effacer les filtres</a></p></div>{{else if not .Rows}}<p class="empty">{{if not .Checked.IsZero}}Aucune mise à jour disponible. {{end}}Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors#conn-depots">Réglages, Connecteurs</a>.</p>{{end}}
 </div>
 {{end}}

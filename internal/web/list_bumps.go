@@ -12,9 +12,20 @@ import (
 	"github.com/LightInn/argonis/internal/web/grid"
 )
 
-var bumpParams = []string{"q", "ignored", grid.ParamFilter}
+var bumpParams = []string{"q", "ignored", grid.ParamFilter, grid.ParamSort}
 
-const fieldType = "type"
+const (
+	fieldType      = "type"
+	fieldRepo      = "depot"
+	fieldComponent = "composant"
+)
+
+var bumpColumns = []grid.Column{
+	{Key: fieldComponent, Label: "Composant", Field: fieldComponent},
+	{Key: "version", Label: "Version"},
+	{Key: fieldType, Label: "Montée", Field: fieldType},
+	{Key: fieldRepo, Label: "Dépôt", Field: fieldRepo},
+}
 
 var bumpLegacy = legacy{paramView: func(v string) []grid.Rule {
 	if v == "" {
@@ -39,9 +50,9 @@ func bumpSchema(bumps []store.Bump) grid.Schema[store.Bump] {
 	level := func(b store.Bump) string { return b.Type }
 	return grid.Schema[store.Bump]{
 		{Key: fieldType, Label: "Type de montée", Kind: grid.Enum, Choices: distinct(level), Text: level},
-		{Key: "depot", Label: "Dépôt", Kind: grid.Enum, Choices: distinct(scope), Text: scope},
+		{Key: fieldRepo, Label: "Dépôt", Kind: grid.Enum, Choices: distinct(scope), Text: scope},
 		{Key: "genre", Label: labelKind, Kind: grid.Enum, Choices: distinct(kind), Text: kind},
-		{Key: "composant", Label: "Composant", Kind: grid.Text, Text: func(b store.Bump) string { return b.Name }},
+		{Key: fieldComponent, Label: "Composant", Kind: grid.Text, Text: func(b store.Bump) string { return b.Name }},
 		{Key: "fichier", Label: "Fichier", Kind: grid.Text, Text: func(b store.Bump) string { return b.File }},
 	}
 }
@@ -59,15 +70,15 @@ func bumpList(q url.Values, bumps []store.Bump) (gridView, []store.Bump) {
 	if len(chips) > 0 || query != "" {
 		bar.Clear = st.Href(nil, "q", grid.ParamFilter)
 	}
-	match := schema.Matcher(rules)
 	needle := strings.ToLower(query)
-	kept := make([]store.Bump, 0, len(bumps))
+	found := make([]store.Bump, 0, len(bumps))
 	for _, b := range bumps {
-		if (match == nil || match(b)) && strings.Contains(strings.ToLower(b.Name+" "+b.File+" "+b.Scope), needle) {
-			kept = append(kept, b)
+		if strings.Contains(strings.ToLower(b.Name+" "+b.File+" "+b.Scope), needle) {
+			found = append(found, b)
 		}
 	}
-	return gridView{Bar: bar}, kept
+	order := schema.ParseSort(q)
+	return gridView{Bar: bar, Heads: schema.Heads(st, order, bumpColumns)}, schema.Apply(found, rules, order)
 }
 
 // bumpPresets : « Tout », puis une vue par type de montée présent.

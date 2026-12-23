@@ -61,7 +61,7 @@ func TestExportFindings(t *testing.T) {
 		}
 	}
 	// Et le lien suivi exporte bien la liste filtrée.
-	if _, body, _ = get(t, h, "GET", exportURL("", "", filterFrom(url.Values{"q": {"introuvable"}}), "json", ""), nil); strings.TrimSpace(body) != "[]" {
+	if _, body, _ = get(t, h, "GET", exportURL("", "", filterFrom(url.Values{"q": {"introuvable"}}), "json", "", nil), nil); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("filtre perdu : %s", body)
 	}
 }

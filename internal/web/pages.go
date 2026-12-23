@@ -513,6 +513,7 @@ type faillesData struct {
 	Filtered bool // un filtre réduit la liste : le titre dit « correspondent »
 	Rows     rowPage
 	List     gridView
+	Rules    []string // les règles « + Filtre » en place, reprises par les exports
 	// Noise, Dismissed : les failles des onglets « Bruit » et « Écartées », dites au pied de la
 	// liste avec les mêmes nombres.
 	Noise, Dismissed int
@@ -567,6 +568,9 @@ func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
 	}
 	d := faillesData{scope: scopeOf(r), Tab: pageFailles, Version: s.Version, Overview: ov, Resolved: resolved, Filter: f, Rows: rows, Now: now}
 	d.List = findingView("/failles", listQuery(ctx, q, findingParams), f, facets, rows.Sev, now)
+	for _, rule := range findingSchema(nil, d.Now).Parse(q) {
+		d.Rules = append(d.Rules, rule.Param())
+	}
 	d.Noise, d.Dismissed = facets.counts[presetNoise], facets.counts[presetDismissed]
 	d.Filtered = filtered(f) || len(d.List.Bar.Chips) > 0
 	s.renderCached(w, r, key, pageFailles, "layout", d)

@@ -8,6 +8,8 @@
     <a class="btn ghost" href="/bumps{{if not .Ignored}}?ignored=1{{end}}">{{if .Ignored}}masquer les écartées{{else}}afficher les écartées{{end}}</a></div>
 </header>
 {{if .Message}}<p class="err-text small">{{.Message}}</p>{{end}}
+<div id="grid">
+{{if .Bumps}}{{template "listbar" .List}}{{end}}
 {{range .Groups}}
 <section>
 <h2 class="section">{{.Title}} <span class="cap">{{len .Bumps}}</span></h2>
@@ -27,5 +29,6 @@
 </tbody></table></div>
 </section>
 {{end}}
-{{if not .Groups}}<p class="empty">{{if not .Checked.IsZero}}Aucune mise à jour disponible. {{end}}Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors#conn-depots">Réglages, Connecteurs</a>.</p>{{end}}
+{{if and .Bumps (not .Groups)}}<div class="dg-empty"><p class="empty">Aucune mise à jour ne correspond.</p><p><a class="btn secondary" href="/bumps">Effacer les filtres</a></p></div>{{else if not .Groups}}<p class="empty">{{if not .Checked.IsZero}}Aucune mise à jour disponible. {{end}}Pour surveiller vos dépôts d'infrastructure (Flux, Terraform, Ansible), cochez-les dans <a href="/parametres?tab=connectors#conn-depots">Réglages, Connecteurs</a>.</p>{{end}}
+</div>
 {{end}}

@@ -452,6 +452,7 @@ var templateIdents = []string{
 	"Role",
 	"RoleSet",
 	"Rows",
+	"Rules",
 	"Run",
 	"Running",
 	"Same",

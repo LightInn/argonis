@@ -16,6 +16,7 @@ type bumpsData struct {
 	State   string
 	Message string
 	Ignored bool
+	List    gridView
 }
 
 type bumpGroup struct {
@@ -36,8 +37,11 @@ func (s *Server) bumpsPage(w http.ResponseWriter, r *http.Request) {
 	d.Checked, _ = time.Parse(time.RFC3339, at)
 	d.State, _ = s.Store.Meta(ctx, store.MetaBumpState)
 	d.Message, _ = s.Store.Meta(ctx, store.MetaBumpMessage)
+	canonicalURL(w, r, bumpParams, bumpSchema(nil).Parse)
+	var shown []store.Bump
+	d.List, shown = bumpList(listQuery(ctx, r.URL.Query(), bumpParams), bs)
 	idx := map[string]int{}
-	for _, b := range bs {
+	for _, b := range shown {
 		i, ok := idx[b.Scope]
 		if !ok {
 			i = len(d.Groups)

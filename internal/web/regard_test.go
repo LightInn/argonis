@@ -218,3 +218,49 @@ func TestProjetsFlat(t *testing.T) {
 		}
 	}
 }
+
+// Versions : la recherche et les vues ne laissent que les montées demandées.
+func TestBumpsFilters(t *testing.T) {
+	st := seed(t)
+	if err := st.ReplaceBumps(context.Background(), "infra", []store.Bump{
+		{ID: "b1", Scope: "infra", Repo: "infra", File: "a/redis.yaml", Kind: "image", Name: "redis", Current: "7", Latest: "8", Type: "major"},
+		{ID: "b2", Scope: "infra", Repo: "infra", File: "a/nginx.yaml", Kind: "image", Name: "nginx", Current: "1.1", Latest: "1.2", Type: "minor"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(st, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	for query, want := range map[string][2]bool{
+		"": {true, true}, "vue=major": {true, false}, "q=ngin": {false, true}, "f=composant:contient:redis": {true, false}, "q=introuvable": {false, false},
+	} {
+		_, body, _ := get(t, h, "GET", "/bumps?"+query, nil)
+		if got := [2]bool{strings.Contains(body, "<code>redis</code>"), strings.Contains(body, "<code>nginx</code>")}; got != want {
+			t.Errorf("%q : redis, nginx listés : %v, attendu %v", query, got, want)
+		}
+	}
+}
+
+// Le fichier exporté suit les règles de la liste, pas seulement ses paramètres.
+func TestExportFollowsRules(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, page, _ := get(t, h, "GET", "/failles?f=paquet:contient:openssl", nil)
+	link := regexp.MustCompile(`href="(/failles/export\?[^"]*format=json[^"]*)"`).FindStringSubmatch(page)
+	if link == nil || !strings.Contains(link[1], "openssl") {
+		t.Fatalf("l'export ne reprend pas la règle : %v", link)
+	}
+	for url, want := range map[string]bool{
+		html.UnescapeString(link[1]):                         false,
+		"/failles/export?format=json&f=paquet:contient:loda": true,
+	} {
+		if _, body, _ := get(t, h, "GET", url, nil); strings.Contains(body, "GHSA-aaaa-bbbb-cccc") != want {
+			t.Errorf("%s : faille dans le fichier : %v\n%s", url, !want, body)
+		}
+	}
+}

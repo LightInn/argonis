@@ -1,5 +1,13 @@
 # Changelog — Argonis (serveur)
 
+## [0.25.0] - 2026-12-23
+
+### Nouveautés
+
+- **Présentation :** « Groupes et machines », le journal, les services d'une machine et les tables de Réglages prennent les mêmes lignes, colonnes et en-têtes que les autres tableaux.
+- **Téléphone :** les gestes de l'Aperçu et des fiches ne se superposent plus et se lisent sur deux ou trois lignes.
+- **Veille :** annonces des flux et avis sans numéro CVE tiennent dans un seul tableau, avec recherche, filtres et tri ; ce qui touche vos paquets vient en premier.
+
 ## [0.24.0] - 2026-12-23
 
 ### Nouveautés

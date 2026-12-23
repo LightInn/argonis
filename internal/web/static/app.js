@@ -415,7 +415,8 @@
   function columnsKey() { return "argonis-cols-" + location.pathname.split("/")[1]; }
   function hiddenColumns() { return (store(columnsKey()) || "").split(" ").filter(Boolean); }
   function columns() {
-    var grid = $("#grid"), menu = $("[data-cols]");
+    var grid = $("#grid"), menu = $("[data-cols]"), on = $(".dg-tabs a.on");
+    if (on) on.parentElement.scrollLeft = Math.max(0, on.offsetLeft - 24); // la vue allumée reste en vue
     if (!grid) return;
     var off = hiddenColumns();
     $$("[data-col]", grid).forEach(function (h) { grid.classList.toggle("hide-" + h.getAttribute("data-col"), off.indexOf(h.getAttribute("data-col")) >= 0); });

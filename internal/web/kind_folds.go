@@ -223,7 +223,7 @@ func (s *Server) gesteKind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	d := correctifsData{Plan: plan, Kind: q.Get("kind")}
+	d := newCorrectifs(plan, q)
 	d.arrange()
 	groups := d.LaterKinds
 	switch q.Get(paramPart) {

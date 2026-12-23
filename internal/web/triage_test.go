@@ -147,8 +147,8 @@ func TestCorrectifsCountsDecidedApart(t *testing.T) {
 	}
 	todo := strconv.Itoa(plan.Todo())
 	_, body, _ := get(t, h, "GET", "/correctifs", nil)
-	if !strings.Contains(body, `Tous <span class="mono small">`+todo+`</span>`) {
-		t.Errorf("onglet Tous : %s attendu", todo)
+	if !strings.Contains(body, `Tout <span class="n">`+todo+`</span>`) || !strings.Contains(body, `Décidés <span class="n">1</span>`) {
+		t.Errorf("onglets : Tout %s et Décidés 1 attendus", todo)
 	}
 	head := body[strings.Index(body, "<h1>"):strings.Index(body, "</h1>")]
 	if !strings.Contains(head, "sur "+todo) && !strings.Contains(head, todo+" geste") {
@@ -158,12 +158,12 @@ func TestCorrectifsCountsDecidedApart(t *testing.T) {
 		t.Error("les décidés ne sont pas annoncés à part")
 	}
 	kinds := 0
-	for _, m := range regexp.MustCompile(`href="/correctifs\?kind=[a-z]+"[^>]*>[^<]*<span class="mono small">(\d+)</span>`).FindAllStringSubmatch(body, -1) {
+	for _, m := range regexp.MustCompile(`name="v" value="[a-z_]+"> [^<]*\((\d+)\)</label>`).FindAllStringSubmatch(body, -1) {
 		n, _ := strconv.Atoi(m[1])
 		kinds += n
 	}
 	if strconv.Itoa(kinds) != todo {
-		t.Errorf("onglets des genres : %d, attendu %s", kinds, todo)
+		t.Errorf("genres du menu « + Filtre » : %d gestes, attendu %s", kinds, todo)
 	}
 }
 

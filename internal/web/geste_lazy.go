@@ -76,7 +76,7 @@ func (s *Server) gesteDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		_, parts = overviewRows(mine)
 	} else {
-		d := correctifsData{Plan: plan, Kind: q.Get("kind")}
+		d := newCorrectifs(plan, q)
 		parts = d.rows(same)
 	}
 	rows := parts.part(q.Get(paramPart))

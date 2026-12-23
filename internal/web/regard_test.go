@@ -35,7 +35,7 @@ func TestFaillesPresets(t *testing.T) {
 		}
 		_, page, _ := get(t, h, "GET", href, nil)
 		got := "0"
-		if m := regexp.MustCompile(`<h1><em>(\d+)</em>`).FindStringSubmatch(page); m != nil {
+		if m := regexp.MustCompile(`<h1 id="hero-title"><em>(\d+)</em>`).FindStringSubmatch(page); m != nil {
 			got = m[1]
 		}
 		if got != want {
@@ -150,5 +150,45 @@ func TestGestureWithoutFixSaysWhatItDoes(t *testing.T) {
 	}
 	if strings.Contains(body, "0 corrigée") || strings.Contains(body, ", 0 après") {
 		t.Error("un geste qui ne corrige rien ne dit pas « 0 corrigée »")
+	}
+}
+
+// Les vues de « À faire » : chaque onglet ne montre que sa partie, la recherche et les filtres
+// retirent le reste, et le détail d'une ligne filtrée se retrouve.
+func TestCorrectifsViews(t *testing.T) {
+	srv, err := New(seed(t), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	_, all, _ := get(t, h, "GET", "/correctifs", nil)
+	rows := strings.Count(all, `class="act-row`)
+	if rows == 0 {
+		t.Fatalf("aucun geste sur le jeu de test :\n%s", all)
+	}
+	shown := 0
+	for _, v := range actionViews[1:] {
+		code, body, _ := get(t, h, "GET", "/correctifs?vue="+v.key, nil)
+		if code != 200 || !strings.Contains(body, `class="on" aria-current="true">`+v.label+" ") {
+			t.Errorf("vue %s : code %d, onglet non allumé", v.key, code)
+		}
+		if v.key != viewReady {
+			shown += strings.Count(body, `class="act-row`)
+		}
+	}
+	if shown != rows {
+		t.Errorf("les vues montrent %d lignes, la page en a %d", shown, rows)
+	}
+	_, none, _ := get(t, h, "GET", "/correctifs?q=introuvable-xyz", nil)
+	if strings.Contains(none, `class="act-row`) || !strings.Contains(none, "Aucun geste ne correspond.") {
+		t.Errorf("recherche sans résultat :\n%s", none)
+	}
+	_, byPkg, _ := get(t, h, "GET", "/correctifs?f=paquet:contient:lodash", nil)
+	lazy := regexp.MustCompile(`hx-get="(/correctifs/geste\?[^"]+)"`).FindStringSubmatch(byPkg)
+	if lazy == nil {
+		t.Fatalf("aucun détail à charger :\n%s", byPkg)
+	}
+	if _, detail, _ := get(t, h, "GET", html.UnescapeString(lazy[1]), map[string]string{"HX-Request": "true"}); strings.Contains(detail, "a changé depuis") {
+		t.Errorf("détail d'une ligne filtrée perdu : %s", lazy[1])
 	}
 }

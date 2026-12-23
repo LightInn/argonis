@@ -521,16 +521,16 @@ func filtered(f store.FindingFilter) bool {
 
 // canonicalURL : une liste redemandée par le formulaire « + Filtre » (ajout, op, v) donne à
 // htmx l'adresse propre de la vue, celle qu'on met en favori.
-func canonicalURL(w http.ResponseWriter, r *http.Request) {
+func canonicalURL(w http.ResponseWriter, r *http.Request, params []string, parse func(url.Values) []grid.Rule) {
 	q := r.URL.Query()
 	if r.Header.Get("HX-Request") == "true" && q.Has("ajout") {
-		st := grid.State{Path: r.URL.Path, Query: listQuery(r.Context(), q, findingParams)}
-		w.Header().Set("HX-Push-Url", st.Canonical(findingSchema(nil, time.Now()).Parse(q)))
+		st := grid.State{Path: r.URL.Path, Query: listQuery(r.Context(), q, params)}
+		w.Header().Set("HX-Push-Url", st.Canonical(parse(q)))
 	}
 }
 
 func (s *Server) failles(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r)
+	canonicalURL(w, r, findingParams, findingSchema(nil, time.Now()).Parse)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return

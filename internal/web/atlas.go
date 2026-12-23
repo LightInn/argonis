@@ -14,6 +14,7 @@ import (
 
 	"github.com/LightInn/argonis/internal/osv"
 	"github.com/LightInn/argonis/internal/store"
+	"github.com/LightInn/argonis/internal/web/grid"
 )
 
 // Données des dessins d'Atlas (static/atlas.js) et des écrans qu'ajoute la bible de design :
@@ -398,6 +399,12 @@ type correctifsData struct {
 	Common       []string    // étapes répétées dans plusieurs gestes : dites une fois
 	Kinds        []kindCount
 	Kind         string
+	List         gridView
+	View         string // la partie affichée seule ("" : toutes)
+	Filtered     bool
+	filter       actionFilter
+	views        map[string]int // gestes par partie, avant tout filtre
+	total        int
 	Before       int // failles distinctes sur les cibles touchées
 	After        int
 	Overview     store.Overview
@@ -420,6 +427,7 @@ var actionKindLabels = map[string]string{
 }
 
 func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r, actionParams, actionSchema(nil).Parse)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -435,9 +443,19 @@ func (s *Server) correctifs(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d := correctifsData{scope: scopeOf(r), Tab: "correctifs", Version: s.Version, Plan: plan, Kind: r.URL.Query().Get("kind"), Overview: ov}
+	q := r.URL.Query()
+	d := newCorrectifs(plan, q)
+	d.scope, d.Tab, d.Version, d.Overview = scopeOf(r), "correctifs", s.Version, ov
 	d.arrange()
+	d.List = actionBar(listQuery(ctx, q, actionParams), d.filter, d.views, d.total, d.Kinds)
 	s.renderCached(w, r, key, "correctifs", "layout", d)
+}
+
+// newCorrectifs : la page sur un plan, avec ce que l'adresse demande d'en montrer. Les détails
+// chargés à la demande repassent par ici, pour retrouver les mêmes lignes.
+func newCorrectifs(plan store.ActionPlan, q url.Values) correctifsData {
+	f := parseActionFilter(q)
+	return correctifsData{Plan: plan, Kind: f.Kind, View: f.View, Filtered: f.active(), filter: f}
 }
 
 // arrange range la page : les parts, l'adresse du détail de chaque ligne, puis les plis par
@@ -447,7 +465,11 @@ func (d *correctifsData) arrange() {
 	p := d.rows(nil)
 	d.Now, d.Upkeep, d.Later, d.Prepare, d.Decided = p.now, p.upkeep, p.later, p.prepare, p.decided
 	base := func(part string) url.Values {
-		return url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, "kind": {d.Kind}}
+		v := url.Values{paramPage: {pageCorrectifs}, paramPart: {part}, paramView: {d.View}, "kind": {d.Kind}, "q": {d.filter.Query}}
+		for _, r := range d.filter.rules {
+			v.Add(grid.ParamFilter, r.Param())
+		}
+		return v
 	}
 	lazyRows(d.Now, base(partNow))
 	lazyRows(d.Upkeep, base(partUpkeep))
@@ -455,7 +477,7 @@ func (d *correctifsData) arrange() {
 	lazyRows(d.Prepare, base(partPrepare))
 	lazyRows(d.Decided, base(partDecided))
 	d.UpkeepN, d.LaterN, d.PrepareN = gestes(d.Upkeep), gestes(d.Later), gestes(d.Prepare)
-	if d.Kind != "" {
+	if d.Filtered {
 		return
 	}
 	if len(d.Upkeep) > upkeepShown {
@@ -534,9 +556,10 @@ func kindLabel(k string, n, checks int) string {
 }
 
 // sortActions compte les actions par geste, met de côté celles prêtes à fusionner et
-// renvoie les autres, filtrées sur le geste demandé.
+// renvoie les autres, filtrées selon l'adresse.
 func (d *correctifsData) sortActions() []store.Action {
 	counts := map[string]int{}
+	d.views, d.total = map[string]int{}, 0
 	checks := 0 // gestes « expose » qui ne font que vérifier (le nom du filtre le dit)
 	var rest []store.Action
 	for _, a := range d.Plan.Actions {
@@ -548,8 +571,11 @@ func (d *correctifsData) sortActions() []store.Action {
 				checks++
 			}
 		}
+		view := actionView(&a)
+		d.views[view]++
+		d.total++
 		switch {
-		case d.Kind != "" && a.Kind != d.Kind:
+		case !d.filter.keeps(&a):
 		case a.ReadyToMerge() && !a.Decided():
 			d.Ready = append(d.Ready, a)
 		default:

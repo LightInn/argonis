@@ -895,7 +895,7 @@ type targetData struct {
 }
 
 func (s *Server) target(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r)
+	canonicalURL(w, r, findingParams, findingSchema(nil, time.Now()).Parse)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return

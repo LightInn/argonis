@@ -7,6 +7,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -184,7 +185,7 @@ func TestRealPlanFolds(t *testing.T) {
 	}
 
 	// Filtrée sur un genre, la page le montre entier, sans pli.
-	f := correctifsData{Plan: plan, Kind: store.ActRebuild}
+	f := newCorrectifs(plan, url.Values{"kind": {store.ActRebuild}})
 	f.arrange()
 	if f.LaterKinds != nil || f.UpkeepKinds != nil {
 		t.Error("?kind= : des plis")

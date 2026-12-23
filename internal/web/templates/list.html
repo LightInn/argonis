@@ -1,7 +1,7 @@
 {{/* La barre commune des listes (internal/web/grid) : presets, recherche, filtres, colonnes,
      gravités. Chaque lien remplace seulement #grid (hx-select) et pose l'adresse de la vue :
      sans JavaScript, ce sont des liens et des formulaires ordinaires. */}}
-{{define "listbar"}}{{with .Bar}}<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">
+{{define "listbar"}}{{with .Bar}}<div class="dg-chrome" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#hero-title" hx-indicator="#grid" hx-swap="outerHTML show:none">
 <nav class="dg-tabs" aria-label="Vues">{{range .Tabs}}<a href="{{.Href}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}}{{if .Counted}} <span class="n">{{.Count}}</span>{{end}}</a>{{end}}</nav>
 <div class="dg-tools">
   <form class="dg-search" action="{{.Path}}" method="get" role="search" hx-get="{{.Path}}" hx-trigger="input changed delay:250ms from:find input[type=search], submit" hx-replace-url="true">
@@ -26,7 +26,7 @@
 </div>{{end}}
 {{if .Sev}}<div class="dg-sev">
   <canvas data-meta="{{.SevMeta}}" aria-hidden="true" data-alt="0"></canvas>
-  <p class="legend">{{range .Sev}}<a href="{{.Href}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none"><i class="sw {{.Class}}"></i>{{.Label}} <b>{{.N}}</b></a>{{end}}</p>
+  <p class="legend">{{range .Sev}}<a href="{{.Href}}" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#hero-title" hx-indicator="#grid" hx-swap="outerHTML show:none"><i class="sw {{.Class}}"></i>{{.Label}} <b>{{.N}}</b></a>{{end}}</p>
 </div>{{end}}{{end}}
 
-{{define "listhead"}}<div class="frow-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}
+{{define "listhead"}}<div class="frow-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#hero-title" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}

@@ -9,20 +9,16 @@
   {{if .Overview.Targets}}<div class="hero-actions"><a class="btn secondary" href="/failles">Toutes les failles</a></div>{{end}}
 </header>
 
-{{if .Plan.Actions}}<nav class="seg gap-top" aria-label="Genre de geste">
-  <a href="/correctifs"{{if eq .Kind ""}} class="on" aria-current="true"{{end}}>Tous <span class="mono small">{{.Plan.Todo}}</span></a>
-  {{range .Kinds}}<a href="/correctifs?kind={{.Kind}}"{{if eq $.Kind .Kind}} class="on" aria-current="true"{{end}}>{{.Label}} <span class="mono small">{{.N}}</span></a>{{end}}
-</nav>
-
-{{end}}
+<div id="grid">
+{{if .Plan.Actions}}{{template "listbar" .List}}{{end}}
 {{if and .Plan.NoRepo (or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds)}}<p class="notice gap-top once" data-once="norepo" hidden>Sans dépôt d'infrastructure connecté, les gestes ne disent pas où la version est écrite : <a href="/parametres?tab=connectors#conn-depots">connecter un dépôt</a>. <button type="button" class="once-close" data-once-close>Ne plus afficher</button></p>{{end}}
 
 
 {{/* Noyaux en attente : un seul avis pour toute la flotte, pour ne pas repousser les gestes. */}}
-{{$kw := 0}}{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}}{{$kw = sub $kw -1}}{{end}}{{end}}
+{{if not .Filtered}}{{$kw := 0}}{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}}{{$kw = sub $kw -1}}{{end}}{{end}}
 {{if eq $kw 1}}{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : rien à faire pour le noyau avant le prochain noyau de la distribution. {{template "kernelwait" .}}.</p>{{end}}{{end}}
 {{else if $kw}}<p class="notice kernel-wait gap-top">Rien à faire pour le noyau de {{$kw}} machines avant le prochain noyau de leur distribution.{{range .Plan.Kernels}}{{if and (eq .State "waiting") (not .OSEnded)}} <b>{{.Name}}</b> : {{template "kernelwait" .}}.{{end}}{{end}}</p>{{end}}
-{{range .Plan.Kernels}}{{if and (eq .State "waiting") .OSEnded}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : aucun noyau corrigé ne viendra, {{.OSEnded}} n'est plus suivie par la sécurité : migrer le système (geste plus bas). {{template "kernelwait" .}}.</p>{{end}}{{end}}
+{{range .Plan.Kernels}}{{if and (eq .State "waiting") .OSEnded}}<p class="notice kernel-wait gap-top"><b>{{.Name}}</b> : aucun noyau corrigé ne viendra, {{.OSEnded}} n'est plus suivie par la sécurité : migrer le système (geste plus bas). {{template "kernelwait" .}}.</p>{{end}}{{end}}{{end}}
 
 {{if .Ready}}
 <section>
@@ -59,13 +55,14 @@
   <div class="act-rows">{{range .Upkeep}}{{template "actionrow" .}}{{end}}{{range .UpkeepKinds}}{{template "kindfold" .}}{{end}}</div>
 </section>
 {{end}}
-{{if .Decided}}<details class="fold decided gap-top"><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
+{{if .Decided}}<details class="fold decided gap-top"{{if eq .View "decides"}} open{{end}}><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
   <div class="act-rows">{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
 {{$any := or .Ready .Now .Upkeep .UpkeepKinds .Later .LaterKinds .Prepare .PrepareKinds}}
-{{if and .Overview.Targets (not $any) .Decided}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any)}}<p class="empty">Aucun geste {{if .Kind}}de ce genre {{end}}pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
+{{if and .Overview.Targets .Filtered (not $any) (not .Decided)}}<div class="dg-empty"><p class="empty">Aucun geste ne correspond.</p><p><a class="btn secondary" href="/correctifs">Effacer les filtres</a></p></div>{{else if and .Overview.Targets (not $any) .Decided (not .Filtered)}}<p class="empty">Rien d'autre à faire : les gestes restants sont décidés.</p>{{else if and .Overview.Targets (not $any) (not .Decided)}}<p class="empty">Aucun geste pour l'instant : aucune faille à traiter n'a de correctif publié.</p>{{end}}
+</div>
 {{end}}
 
 {{define "kernelwait"}}{{.Waiting}} {{plural .Waiting "faille attend" "failles attendent"}}{{if .Exploited}}, dont exploitées en vrai : {{range $i, $v := .Exploited}}{{if $i}}, {{end}}<a href="/vulns/{{pathEsc $v}}">{{$v}}</a>{{end}}{{end}}{{if .Livepatch}} (correctif à chaud actif : <code>{{.Livepatch}}</code>, il en couvre une partie jusqu'au prochain démarrage){{end}}{{end}}

@@ -284,7 +284,8 @@
 {{end}}
 
 {{/* acthead : les en-têtes d'un tableau de gestes sans tri (Aperçu, fiche d'une cible). */}}
-{{define "acthead"}}<div class="frow-head" aria-hidden="true"><span class="c-geste">Geste</span><span class="c-genre">Genre</span><span class="c-ou">Où</span><span class="c-corrige">Corrige</span><span class="c-urgence">Urgence</span></div>{{end}}
+{{/* acthead : avec true, la colonne « Partie » que portent les lignes d'un tableau mêlé. */}}
+{{define "acthead"}}<div class="frow-head" aria-hidden="true"><span class="c-geste">Geste</span><span class="c-genre">Genre</span><span class="c-ou">Où</span><span class="c-corrige">Corrige</span><span class="c-urgence">Urgence</span>{{if .}}<span class="c-partie">Partie</span>{{end}}</div>{{end}}
 
 {{define "actionrow"}}{{$a := .First}}<details class="frow act-row{{if .Urgent}} urgent prio-urgent{{end}}" id="{{if .Many}}ligne-{{end}}{{anchor $a.ID}}">
   <summary data-genre="{{$a.Kind}}">

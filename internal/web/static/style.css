@@ -437,6 +437,13 @@ form.inline { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wr
 .settings-form { display: grid; max-width: 860px; margin: 8px 0 24px; padding: 4px 22px 22px; }
 .settings-form .field:last-of-type { border-bottom: 0; }
 .settings-form .btn { justify-self: start; margin-top: 16px; }
+/* Écran large : le formulaire prend la largeur, l'aide passe à côté du champ. */
+@media (min-width: 1300px) {
+  .settings-form { max-width: none; }
+  .settings-form .field { grid-template-columns: 260px minmax(0, 520px) minmax(0, 1fr); }
+  .settings-form .field .help { grid-column: 3; grid-row: 1 / span 2; margin: 9px 0 0; max-width: 640px; }
+  .settings-form .field > .err-text { grid-column: 2; }
+}
 h3.stepno { display: block; margin: 32px 0 8px; }
 .secret-state { flex-basis: 100%; margin: 0; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .secret-state::before { content: ""; width: 6px; height: 6px; flex: none; }

@@ -31,7 +31,7 @@
 </div>
 {{end}}
 {{if .Decided}}<details class="fold decided gap-top"{{if and .Filtered (not $any)}} open{{end}}><summary>Décidés <span class="cap">{{.DecidedN}} {{plural .DecidedN "geste" "gestes"}} en cours, reportés ou acceptés : hors des urgents, ils reviennent dès qu'ils changent ou pressent davantage</span></summary>
-  <div class="flist t-actions">{{template "acthead"}}{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
+  <div class="flist t-actions">{{template "acthead" true}}{{range .Decided}}{{template "actionrow" .}}{{end}}</div>
 </details>{{end}}
 {{if .Common}}<details class="fold common-steps gap-top"><summary>Valable pour plusieurs gestes <span class="cap">{{len .Common}} {{plural (len .Common) "remarque" "remarques"}}</span></summary>
   <ul>{{range .Common}}<li>{{.}}</li>{{end}}</ul></details>{{end}}

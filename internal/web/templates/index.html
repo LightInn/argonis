@@ -62,7 +62,7 @@
 {{if or .ReadyRows .Now1 .Next .NextKinds .Upkeep .UpkeepKinds}}
 <section aria-labelledby="todo-t">
   <h2 class="section" id="todo-t">À traiter <a class="cap" href="/correctifs">{{.Plan.Todo}} {{plural .Plan.Todo "geste" "gestes"}} · le plan complet →</a></h2>
-  <div class="flist t-actions">{{template "acthead"}}
+  <div class="flist t-actions">{{template "acthead" true}}
     {{range .ReadyRows}}{{template "actionrow" .}}{{end}}
     {{range .Now1}}{{template "actionrow" .}}{{end}}
     {{range .Next}}{{template "actionrow" .}}{{end}}{{range .NextKinds}}{{template "kindlink" .}}{{end}}

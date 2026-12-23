@@ -775,7 +775,7 @@ func filterFrom(q url.Values) store.FindingFilter {
 	f := store.FindingFilter{TargetID: q.Get(paramTarget), Query: q.Get("q"), All: true, Limit: pageSize}
 	if noiseOnly(findingRules(findingSchema(nil, time.Time{}), q)) {
 		f.Relevance, f.Limit = paramNoise, noiseLimit // regroupé par paquet : il faut la liste entière
-	} else if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 && o <= 1_000_000 {
+	} else if o, err := strconv.Atoi(q.Get(paramOffset)); err == nil && o > 0 && o <= 1_000_000 {
 		f.Offset = o
 	}
 	return f
@@ -802,7 +802,7 @@ type findingsData struct {
 }
 
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, append(slices.Clone(failleParams), "offset", "rows"), findingSchema(nil, time.Now()).Parse, findingLegacy)
+	canonicalURL(w, r, append(slices.Clone(failleParams), paramOffset, "rows"), findingSchema(nil, time.Now()).Parse, findingLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return

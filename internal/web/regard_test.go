@@ -197,19 +197,19 @@ func TestCorrectifsViews(t *testing.T) {
 	}
 }
 
-// Projets : la vue par groupe par défaut ; une vue, un filtre ou un tri montrent les cibles à
-// plat, chacune menant à sa fiche.
+// Projets : le tableau des cibles par défaut ; les groupes sont un autre affichage, qu'une
+// recherche, un filtre ou un tri quittent pour le tableau.
 func TestProjetsFlat(t *testing.T) {
 	srv, err := New(seed(t), "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
-	_, groups, _ := get(t, h, "GET", "/projets", nil)
-	if strings.Contains(groups, `class="tg-row"`) || !strings.Contains(groups, `class="dg-tabs"`) {
-		t.Errorf("vue par défaut : les groupes et les onglets attendus")
+	_, groups, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
+	if strings.Contains(groups, `class="tg-row"`) || strings.Contains(groups, `class="dg-tabs"`) {
+		t.Errorf("groupes : ni tableau ni vues de tableau attendus")
 	}
-	_, flat, _ := get(t, h, "GET", "/projets?vue=cibles", nil)
+	_, flat, _ := get(t, h, "GET", "/projets", nil)
 	n := strings.Count(flat, `class="tg-row"`)
 	if n == 0 || !strings.Contains(flat, `Toutes les cibles <span class="n">`+strconv.Itoa(n)+`</span>`) {
 		t.Errorf("%d lignes, l'onglet en annonce un autre nombre :\n%s", n, flat)
@@ -303,7 +303,7 @@ func TestAddressFiltersShow(t *testing.T) {
 	if _, body, _ = get(t, h, "GET", "/failles?target=host", nil); !strings.Contains(body, "target=host&amp;tri=") {
 		t.Error("la cible disparaît des liens de tri")
 	}
-	if _, body, _ = get(t, h, "GET", "/projets?tri=-failles&q=x", nil); !strings.Contains(body, `<a href="/projets">Par groupe`) {
-		t.Error("« Par groupe » doit quitter la liste à plat")
+	if _, body, _ = get(t, h, "GET", "/projets?tri=-failles&q=x", nil); !strings.Contains(body, `<a href="/projets?vue=groupes">Groupes et machines</a>`) {
+		t.Error("l'affichage en groupes doit quitter la recherche et le tri")
 	}
 }

@@ -15,7 +15,10 @@ import (
 )
 
 // paramView : la partie de « À faire » affichée seule.
-const paramView = "vue"
+const (
+	paramView   = "vue"
+	paramOffset = "offset" // les listes chargées par tranches
+)
 
 // Les vues : la partie de la page où un geste se range.
 const (

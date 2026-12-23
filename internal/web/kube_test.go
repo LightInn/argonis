@@ -34,7 +34,7 @@ func TestKubeWorkloadOnScreen(t *testing.T) {
 	s, _ := New(st, "", "test")
 	h := s.Handler()
 
-	_, body, _ := get(t, h, "GET", "/projets", nil)
+	_, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
 	if n := strings.Count(body, `%2Fcontainer:boutique%2Fweb`); n != 2 { // le lien du nom et celui de ses gestes (les nœuds ont aussi leur ligne dans la vue de flotte)
 		t.Errorf("une seule ligne attendue pour les trois réplicas, %d liens:\n%s", n, body)
 	}
@@ -69,7 +69,7 @@ func TestKubeNodeOnScreen(t *testing.T) {
 	}
 	s, _ := New(st, "", "test")
 	h := s.Handler()
-	if _, body, _ := get(t, h, "GET", "/projets", nil); !strings.Contains(body, `hôte, <span title="cluster Kubernetes">nœud de prod-eu</span>`) {
+	if _, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil); !strings.Contains(body, `hôte, <span title="cluster Kubernetes">nœud de prod-eu</span>`) {
 		t.Errorf("Projets :\n%s", body)
 	}
 	if _, body, _ := get(t, h, "GET", "/targets/k3s-a%2Fhost", nil); !strings.Contains(body, "<dt>Cluster</dt><dd><code>prod-eu</code> (la machine en est un nœud)</dd>") {

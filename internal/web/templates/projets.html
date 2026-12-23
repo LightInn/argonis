@@ -4,24 +4,17 @@
   <p class="hero-meta">{{template "clock" ""}}<span aria-hidden="true">·</span><span>Projets</span></p>
   <h1>{{if .Urgent}}<em>{{.Urgent}}</em> {{plural .Urgent "groupe demande" "groupes demandent"}} un geste urgent{{else if .Needy}}{{.Needy}} {{plural .Needy "groupe a" "groupes ont"}} un geste à faire{{else if .Groups}}Rien à faire nulle part{{else}}Aucune cible pour l'instant{{end}}</h1>
   {{if .Overview.Targets}}<p class="hero-sub">{{with .Folders}}{{len .}} {{plural (len .) "dossier" "dossiers"}}, {{end}}{{len .Groups}} {{plural (len .Groups) "groupe" "groupes"}}, {{.Targets}} {{plural .Targets "cible" "cibles"}} sur {{.Nodes}} {{plural .Nodes "machine" "machines"}}.</p>{{end}}
+  {{if .Overview.Targets}}<div class="hero-actions"><nav class="seg" aria-label="Affichage"><a href="{{.TableHref}}"{{if .Flat}} class="on" aria-current="true"{{end}}>Tableau</a><a href="{{.GroupsHref}}"{{if not .Flat}} class="on" aria-current="true"{{end}}>Groupes et machines</a></nav></div>{{end}}
 </header>
 
 <div id="grid">
-{{if .Overview.Targets}}{{template "listbar" .List}}{{end}}
-{{if .Flat}}<p class="dg-count">{{len .Rows}} {{plural (len .Rows) "cible" "cibles"}}</p>
+{{if .Flat}}{{template "listbar" .List}}{{end}}
+{{if .Flat}}<p class="dg-count">{{.Total}} {{plural .Total "cible" "cibles"}}</p>
 <div class="tgrid">
   <div class="tg-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .List.Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>
-  {{range .Rows}}<a class="tg-row" href="/targets/{{pathEsc .ID}}">
-    <span class="c-cible"><b>{{.Name}}</b>{{if .Failed}} <span class="err-text small">inventaire en échec</span>{{end}}<small>{{if .Image}}{{.Image}}{{else}}hôte{{end}}</small></span>
-    <span class="c-projet">{{.Project}}</span>
-    <span class="c-machine">{{.Node}}</span>
-    <span class="c-gestes">{{if .Gestes}}{{.Gestes}}<em> {{plural .Gestes "geste" "gestes"}}</em>{{else}}<i>–</i>{{end}}</span>
-    <span class="c-failles">{{if .Failles}}{{.Failles}}<em> {{plural .Failles "faille" "failles"}}</em>{{else}}<i>0</i>{{end}}</span>
-    <span class="c-critiques">{{if .Critiques}}<span class="sev sev-critical">{{.Critiques}}<em> {{plural .Critiques "critique" "critiques"}}</em></span>{{else}}<i>–</i>{{end}}</span>
-    <span class="c-expo">{{if .Unsure}}exposée ?{{else if .Exposed}}<span class="exposed">exposée</span>{{else}}<i>–</i>{{end}}</span>
-  </a>{{end}}
+  {{template "targetrows" .}}
 </div>
-{{if not .Rows}}<div class="dg-empty"><p class="empty">Aucune cible ne correspond.</p><p><a class="btn secondary" href="/projets?vue=cibles">Effacer les filtres</a></p></div>{{end}}
+{{if not .Rows}}<div class="dg-empty"><p class="empty">Aucune cible ne correspond.</p><p><a class="btn secondary" href="/projets">Effacer les filtres</a></p></div>{{end}}
 {{else}}
 {{with .Machines}}<section class="fleet" aria-labelledby="fleet-h">
   <h2 id="fleet-h">Flotte <span class="muted small">{{if $.Asking}}{{$.Asking}} sur {{$.Fleet}} {{plural $.Asking "demande" "demandent"}} quelque chose{{else}}{{$.Fleet}} machines, rien à faire{{end}}</span></h2>
@@ -73,12 +66,23 @@
     <button type="submit" class="btn secondary dense">Ranger</button> <span class="place-msg err-text small" role="status"></span>
   </form>
   <p class="muted small">Ou des règles à motifs, pour toute la flotte : <a href="/parametres?tab=fleet">Réglages, Dossiers</a>.</p></details>{{end}}
+{{end}}
 {{if .Groups}}<details class="fold fleet-md gap-top"><summary>État {{if .Folder}}du dossier{{else}}de la flotte{{end}} en Markdown <span class="cap">à coller dans un ticket</span></summary><div class="fold-body">
   <div class="md-lazy pg-lazy" hx-get="/projets/etat" hx-trigger="intersect once" hx-swap="outerHTML"><p class="muted small">Chargement…</p></div>
 </div></details>{{end}}
-{{end}}
 </div>
 {{end}}
+
+{{define "targetrows"}}{{range .Rows}}<a class="tg-row" href="/targets/{{pathEsc .ID}}">
+    <span class="c-cible"><b>{{.Name}}</b>{{if .Failed}} <span class="err-text small">inventaire en échec</span>{{end}}<small>{{if .Image}}{{.Image}}{{else}}hôte{{end}}{{if .Used}} · <span title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}</small></span>
+    <span class="c-projet">{{.Project}}</span>
+    <span class="c-machine">{{.Node}}</span>
+    <span class="c-gestes">{{if .Gestes}}{{.Gestes}}<em> {{plural .Gestes "geste" "gestes"}}</em>{{else}}<i>–</i>{{end}}</span>
+    <span class="c-failles">{{if .Failles}}{{.Failles}}<em> {{plural .Failles "faille" "failles"}}</em>{{else}}<i>0</i>{{end}}{{if .Noise}} <i class="c-bruit" title="Probablement non atteignables ou non utilisées">+{{.Noise}} masquées</i>{{end}}</span>
+    <span class="c-critiques">{{if .Critiques}}<span class="sev sev-critical">{{.Critiques}}<em> {{plural .Critiques "critique" "critiques"}}</em></span>{{else}}<i>–</i>{{end}}</span>
+    <span class="c-expo">{{if .Unsure}}exposée ?{{else if .Exposed}}<span class="exposed">exposée</span>{{else if .Ports}}<i>ports publiés</i>{{else}}<i>–</i>{{end}}</span>
+  </a>{{end}}
+{{if .More}}<div class="more"><button type="button" class="btn secondary" hx-get="{{.More}}" hx-trigger="click, intersect once" hx-target="closest .more" hx-swap="outerHTML">Afficher les suivantes</button></div>{{end}}{{end}}
 
 {{define "pgroup"}}<details class="pgroup{{if .Urgent}} urgent{{end}}" id="g-{{anchor .Title}}"{{if and .Urgent (not .Lazy)}} open{{end}}>
   <summary>

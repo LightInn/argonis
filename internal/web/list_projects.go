@@ -1,11 +1,14 @@
 package web
 
-// « Projets » à plat : toutes les cibles en un tableau sur le moteur commun, à côté de la vue
-// par groupe (la vue par défaut, sans recherche ni filtre).
+// « Projets » : toutes les cibles en un tableau sur le moteur commun. L'affichage « Groupes et
+// machines » (flotte, dossiers, rangement) n'est pas une vue : une recherche, un filtre ou un
+// tri ramènent au tableau.
 
 import (
+	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/LightInn/argonis/internal/store"
@@ -13,7 +16,7 @@ import (
 )
 
 const (
-	viewTargets = "cibles"
+	viewGroups  = "groupes"
 	viewTodo    = "faire"
 	viewExposed = "exposees"
 	viewFailed  = "echec"
@@ -53,7 +56,7 @@ var targetColumns = []grid.Column{
 type targetRow struct {
 	ID, Name, Image, Project, Node, Folder string
 	Gestes, Failles, Critiques, Noise      int
-	Exposed, Unsure, Used, Failed          bool
+	Exposed, Unsure, Used, Failed, Ports   bool
 }
 
 // targetRows : une ligne par cible, dans l'ordre des groupes (les plus pressants d'abord).
@@ -70,6 +73,7 @@ func targetRows(groups []projectGroup) []*targetRow {
 				ID: t.ID, Name: name, Image: t.Image, Project: g.Title, Node: t.Node, Folder: t.Folder,
 				Gestes: g.ByID[t.ID], Failles: t.Relevant.Total(), Critiques: t.Relevant.Critical, Noise: t.Noise,
 				Exposed: t.Exposed, Unsure: t.ExposureUnsure, Used: t.Origin == store.OriginUsed, Failed: t.SourceError != "",
+				Ports: len(t.PublicPorts) > 0,
 			})
 		}
 	}
@@ -109,23 +113,42 @@ func targetSchema(rows []*targetRow) grid.Schema[*targetRow] {
 	}
 }
 
-// targetList remplit la barre de « Projets » et, hors de la vue par groupe, ses lignes.
+// targetPage : les lignes du tableau rendues à la fois ; les suivantes arrivent au défilement.
+const targetPage = 100
+
+// paginate garde la tranche de lignes qui commence à offset et dit où lire la suite.
+func (d *projetsData) paginate(q url.Values, offset int) {
+	d.Total = len(d.Rows)
+	d.Rows = d.Rows[min(max(offset, 0), len(d.Rows)):]
+	if len(d.Rows) <= targetPage {
+		return
+	}
+	d.Rows = d.Rows[:targetPage]
+	next := maps.Clone(q)
+	next.Set(paramOffset, strconv.Itoa(offset+targetPage))
+	d.More = "/projets?" + next.Encode()
+}
+
+// targetList remplit la barre de « Projets » et, hors des groupes, ses lignes.
 func (d *projetsData) targetList(q url.Values) {
 	const path = "/projets"
 	rows := targetRows(d.Groups)
 	schema := targetSchema(rows)
 	rules := schema.Parse(q)
 	query := strings.TrimSpace(q.Get("q"))
-	cibles := q.Get(paramView) == viewTargets
-	d.Flat = cibles || query != "" || len(rules) > 0 || q.Get(grid.ParamSort) != ""
-	if d.Flat && !cibles {
-		q.Set(paramView, viewTargets)
-	}
+	// Sans aucune cible, les groupes disent quoi faire et la flotte reste visible.
+	d.Flat = d.Targets > 0 && (q.Get(paramView) != viewGroups || query != "" || len(rules) > 0 || q.Get(grid.ParamSort) != "")
 	st := grid.State{Path: path, Query: q}
+	d.GroupsHref = st.Href(url.Values{paramView: {viewGroups}}, "q", grid.ParamFilter, grid.ParamSort)
+	d.TableHref = st.Href(nil, paramView)
+	if d.Flat {
+		q.Del(paramView)
+	}
 	chips := schema.Chips(st, rules)
-	tabs := st.Tabs(targetPresets(schema, rows, len(d.Groups)), rules)
-	// « Par groupe » n'est pas une liste à plat : la recherche, les filtres et le tri l'en sortiraient.
-	tabs[0].Href = st.Href(nil, "q", grid.ParamFilter, grid.ParamSort, paramView)
+	tabs := st.Tabs(targetPresets(schema, rows), rules, paramView)
+	if !d.Flat {
+		tabs, chips = nil, nil
+	}
 	d.List = gridView{Bar: grid.Bar{
 		Path:  path,
 		Tabs:  tabs,
@@ -145,8 +168,8 @@ func (d *projetsData) targetList(q url.Values) {
 	d.List.Heads = schema.Heads(st, order, targetColumns)
 }
 
-// targetPresets : les vues et leurs comptes ; « Par groupe » compte les groupes.
-func targetPresets(schema grid.Schema[*targetRow], rows []*targetRow, groups int) []grid.Preset {
+// targetPresets : les vues et leurs comptes.
+func targetPresets(schema grid.Schema[*targetRow], rows []*targetRow) []grid.Preset {
 	view := func(label string, rule grid.Rule) grid.Preset {
 		match := schema.Matcher([]grid.Rule{rule})
 		n := 0
@@ -158,8 +181,7 @@ func targetPresets(schema grid.Schema[*targetRow], rows []*targetRow, groups int
 		return grid.Rules(label, n, rule)
 	}
 	return []grid.Preset{
-		{Label: "Par groupe", Count: groups},
-		{Label: "Toutes les cibles", Set: url.Values{paramView: {viewTargets}}, Count: len(rows)},
+		{Label: "Toutes les cibles", Count: len(rows)},
 		view("Avec un geste", targetViewRules[viewTodo]),
 		view("Exposées", targetViewRules[viewExposed]),
 		view("Inventaire en échec", targetViewRules[viewFailed]),

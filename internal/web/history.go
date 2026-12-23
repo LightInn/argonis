@@ -233,7 +233,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	d.Frieze = friezeScene(d.historyQuery, d.Stats.Days)
 	f := d.filter()
 	f.Limit = historyShown
-	f.Offset, _ = strconv.Atoi(q.Get("offset"))
+	f.Offset, _ = strconv.Atoi(q.Get(paramOffset))
 	f.Offset = max(f.Offset, 0)
 	entries, more, err := s.Store.HistoryJournal(ctx, store.ScopeOf(ctx), f)
 	if err != nil {
@@ -244,7 +244,7 @@ func (s *Server) historique(w http.ResponseWriter, r *http.Request) {
 	d.Bar = d.bar()
 	if more {
 		next := d.values("", "")
-		next.Set("offset", strconv.Itoa(f.Offset+len(entries)))
+		next.Set(paramOffset, strconv.Itoa(f.Offset+len(entries)))
 		d.More = "/historique?" + next.Encode() + "#journal"
 	}
 	s.renderCached(w, r, "", pageHistorique, "layout", d)

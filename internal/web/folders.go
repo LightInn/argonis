@@ -70,7 +70,7 @@ func scopeOf(r *http.Request) scope {
 	without := func(param string) string {
 		q := r.URL.Query()
 		q.Set(param, "") // vide : l'oublie (et son cookie)
-		q.Del("offset")
+		q.Del(paramOffset)
 		return r.URL.Path + "?" + q.Encode()
 	}
 	missing, _ := r.Context().Value(missingKey{}).(missingScope)
@@ -84,7 +84,7 @@ func scopeOf(r *http.Request) scope {
 	q := r.URL.Query()
 	q.Set(paramFolder, "")
 	q.Set(paramLabel, "")
-	q.Del("offset")
+	q.Del(paramOffset)
 	s.ClearAll = r.URL.Path + "?" + q.Encode()
 	return s
 }

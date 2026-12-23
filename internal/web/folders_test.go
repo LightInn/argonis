@@ -25,7 +25,7 @@ func TestFolders(t *testing.T) {
 	h := srv.Handler()
 
 	// Sans règle : la page Projets reste celle d'avant, avec une seule entrée pour ranger.
-	_, body, _ := get(t, h, "GET", "/projets", nil)
+	_, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
 	if strings.Contains(body, `class="pfolder`) || strings.Contains(body, "folder-scope") || strings.Contains(body, "dossiers,") ||
 		strings.Count(body, "Ranger dans un dossier") != 1 || !strings.Contains(body, `<option>Perso / production</option>`) {
 		t.Fatal("sans dossier, rien ne doit changer à l'écran, sauf une entrée pour ranger")
@@ -52,7 +52,7 @@ func TestFolders(t *testing.T) {
 	if err := st.SetFleetRules(ctx, "client-a=project:perso*", "env:prod=node:vps1"); err != nil {
 		t.Fatal(err)
 	}
-	_, body, _ = get(t, h, "GET", "/projets", nil)
+	_, body, _ = get(t, h, "GET", "/projets?vue=groupes", nil)
 	for _, want := range []string{`class="pfolder`, ">client-a<", ">Sans dossier<", `href="?dossier=client-a"`, `<a class="tag" href="?etiquette=env%3Aprod"`, "2 dossiers, "} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Projets par dossier : %q absent", want)
@@ -116,7 +116,7 @@ func TestFolders(t *testing.T) {
 	if f, _, _ := st.Placement(ctx, "vps2/container:db"); f != "perso" {
 		t.Fatalf("rien ne doit changer : %q", f)
 	}
-	_, body, _ = get(t, h, "GET", "/projets?dossier=", nil)
+	_, body, _ = get(t, h, "GET", "/projets?vue=groupes&dossier=", nil)
 	if !strings.Contains(body, ">perso<") || strings.Contains(body, ">Sans dossier<") || !strings.Contains(body, `value="perso"`) {
 		t.Error("le dossier choisi à la main doit l'emporter")
 	}
@@ -161,7 +161,7 @@ func TestAdoptSuggestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := srv.Handler()
-	_, body, _ := get(t, h, "GET", "/projets", nil)
+	_, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
 	if !strings.Contains(body, "Rangements proposés") || !strings.Contains(body, "Un dossier par machine") || !strings.Contains(body, `<details class="pg-suggest" open>`) {
 		t.Fatal("sans dossier, les rangements proposés sont ouverts sur Projets")
 	}
@@ -181,7 +181,7 @@ func TestAdoptSuggestion(t *testing.T) {
 	if v, _ := settings.Load(ctx, st); v[settings.KeyFolders] != folders {
 		t.Fatalf("règles enregistrées comme réglage : %q", v[settings.KeyFolders])
 	}
-	_, body, _ = get(t, h, "GET", "/projets", nil)
+	_, body, _ = get(t, h, "GET", "/projets?vue=groupes", nil)
 	if !strings.Contains(body, `class="pfolder`) || strings.Contains(body, "Un dossier par machine") {
 		t.Error("après l'accord : la page se range, la proposition disparaît")
 	}

@@ -150,7 +150,7 @@ func TestExposedLabelOnProjectsAndTarget(t *testing.T) {
 	if strings.Contains(body, "exposée") && strings.Contains(body, `class="exposed`) || !strings.Contains(body, "ports publiés : 0.0.0.0:8080") {
 		t.Error("cible déclarée interne : dite exposée")
 	}
-	_, body, _ = get(t, h, "GET", "/projets", nil)
+	_, body, _ = get(t, h, "GET", "/projets?vue=groupes", nil)
 	if strings.Count(body, `<span class="exposed small"`) != 1 || !strings.Contains(body, ">ports publiés</span>") {
 		t.Errorf("Projets : une cible exposée et une interne attendues")
 	}

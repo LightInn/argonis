@@ -191,7 +191,7 @@ func (s *Server) findingRows(r *http.Request, f store.FindingFilter, q url.Value
 		for k, v := range q {
 			next[k] = v
 		}
-		next.Set("offset", strconv.Itoa(off+want))
+		next.Set(paramOffset, strconv.Itoa(off+want))
 		next.Set("rows", "1")
 		p.More = "/findings?" + next.Encode()
 	}

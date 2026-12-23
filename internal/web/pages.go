@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -324,10 +325,15 @@ type projetsData struct {
 	JoinHint  string
 	// Suggested : rangements proposés, à accepter d'un clic (hors d'un dossier).
 	Suggested []store.RuleSuggestion
-	// Flat : toutes les cibles en tableau (Rows) au lieu des groupes, avec sa barre (List).
-	Flat bool
-	Rows []*targetRow
-	List gridView
+	// Flat : toutes les cibles en tableau (Rows) au lieu des groupes, avec sa barre (List) ;
+	// TableHref et GroupsHref basculent de l'un à l'autre.
+	Flat                  bool
+	TableHref, GroupsHref string
+	// Total : les cibles retenues ; Rows n'en est qu'une tranche, More mène à la suivante.
+	Total int
+	More  string
+	Rows  []*targetRow
+	List  gridView
 }
 
 // projectGroup : un groupe de la page Projets, avec ce qu'il y a à y faire.
@@ -342,7 +348,7 @@ type projectGroup struct {
 }
 
 func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
-	canonicalURL(w, r, targetParams, targetSchema(nil).Parse, projectLegacy)
+	canonicalURL(w, r, append(slices.Clone(targetParams), paramOffset), targetSchema(nil).Parse, projectLegacy)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
@@ -368,14 +374,11 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.showPlacement()
-	d.targetList(listQuery(r.Context(), r.URL.Query(), targetParams))
-	d.fold()
-	if err := d.fleet(r.Context(), s.Store); err != nil {
+	if more, err := s.projetsDisplay(r, &d); err != nil {
 		s.fail(w, err)
 		return
-	}
-	if err := d.suggestions(r.Context(), s.Store); err != nil {
-		s.fail(w, err)
+	} else if more {
+		s.render(w, pageProjets, "targetrows", d)
 		return
 	}
 	nodes := map[string]bool{}
@@ -392,6 +395,24 @@ func (s *Server) projets(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderCached(w, r, key, pageProjets, "layout", d)
+}
+
+// projetsDisplay prépare l'affichage demandé, tableau ou groupes. more : la requête ne veut
+// que la tranche de lignes suivante du tableau.
+func (s *Server) projetsDisplay(r *http.Request, d *projetsData) (more bool, err error) {
+	q := listQuery(r.Context(), r.URL.Query(), targetParams)
+	d.targetList(q)
+	d.fold()
+	if d.Flat {
+		offset, _ := strconv.Atoi(r.URL.Query().Get(paramOffset))
+		d.paginate(q, offset)
+		return offset > 0 && r.Header.Get("HX-Request") != "", nil
+	}
+	// La flotte et les rangements ne s'affichent qu'avec les groupes.
+	if err := d.fleet(r.Context(), s.Store); err != nil {
+		return false, err
+	}
+	return false, d.suggestions(r.Context(), s.Store)
 }
 
 // fleet : la vue de flotte, dès deux machines.
@@ -566,7 +587,7 @@ func translate(q url.Values, old legacy) bool {
 		}
 		rules := old[name](q.Get(name))
 		if len(rules) == 0 {
-			continue // « vue=cibles », « relevance=all » : des paramètres qui le restent
+			continue // « vue=groupes », « relevance=all » : des paramètres qui le restent
 		}
 		for _, rule := range rules {
 			q.Add(grid.ParamFilter, rule.Param())

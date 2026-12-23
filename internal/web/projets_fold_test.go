@@ -44,7 +44,7 @@ func TestProjetsFold(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	_, body, _ := get(t, h, "GET", "/projets", nil)
+	_, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
 	machines := regexp.MustCompile(`hx-get="(/projets/groupe\?[^"]*g=Machines[^"]*)"`).FindAllStringSubmatch(body, -1)
 	if len(machines) != 2 {
 		t.Fatalf("deux groupes « Machines » attendus, %d", len(machines))
@@ -82,7 +82,7 @@ func TestProjetsFold(t *testing.T) {
 	if err := st.SetFleetRules(ctx, "web=project:projet-1", ""); err != nil {
 		t.Fatal(err)
 	}
-	_, body, _ = get(t, h, "GET", "/projets?_=dossiers", nil)
+	_, body, _ = get(t, h, "GET", "/projets?vue=groupes&_=dossiers", nil)
 	lazy = lazyURLs(body)
 	pg = lazy["projet-1"]
 	if !strings.Contains(pg, "f=web") {

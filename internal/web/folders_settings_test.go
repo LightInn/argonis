@@ -23,7 +23,7 @@ func TestFleetRulesSettings(t *testing.T) {
 	}
 	h := srv.Handler()
 
-	if _, body, _ := get(t, h, "GET", "/projets", nil); !strings.Contains(body, `href="/parametres?tab=fleet">Réglages, Dossiers</a>`) {
+	if _, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil); !strings.Contains(body, `href="/parametres?tab=fleet">Réglages, Dossiers</a>`) {
 		t.Error("Projets doit mener à l'onglet des règles")
 	}
 	_, body, _ := get(t, h, "GET", "/parametres?tab=fleet", nil)

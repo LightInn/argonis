@@ -36,7 +36,7 @@ func TestUncoveredNodeOnScreen(t *testing.T) {
 
 	s, _ := New(st, "", "test")
 	h := s.Handler()
-	_, body, _ := get(t, h, "GET", "/projets", nil)
+	_, body, _ := get(t, h, "GET", "/projets?vue=groupes", nil)
 	body = html.UnescapeString(body)
 	for _, want := range []string{
 		"Cluster prod : 3 nœuds, 2 envoient ; worker-3 n'a pas d'Argonis : ses pods ne sont pas vus.",

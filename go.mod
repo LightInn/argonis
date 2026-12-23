@@ -13,7 +13,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/google/go-containerregistry v0.21.7
+	github.com/google/go-containerregistry v0.22.1
 	github.com/google/osv-scalibr v0.5.4
 	github.com/klauspost/compress v1.21.0
 	github.com/moby/moby/api v1.57.1

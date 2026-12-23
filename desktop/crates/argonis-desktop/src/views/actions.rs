@@ -80,6 +80,7 @@ pub static SCHEMA: Schema = Schema {
         Column::new(PACKAGE, 160.0, Shape::Mono).hidden(),
     ],
     row_height: 52.0,
+    selectable: true,
 };
 
 pub fn presets() -> Vec<Preset> {

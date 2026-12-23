@@ -1,6 +1,7 @@
 //! La grille : le seul tableau de l'application. Lignes de hauteur fixe et virtualisées (seules
 //! les visibles sont dessinées), en-tête et colonnes épinglées qui restent en place, tri au clic
-//! (maj pour plusieurs), largeurs et ordre à la souris, curseur au clavier, sélection multiple.
+//! (maj pour plusieurs), largeurs et ordre à la souris, curseur au clavier, sélection multiple
+//! quand le schéma la permet.
 //!
 //! Le squelette de chargement passe par la même disposition : mêmes colonnes, mêmes hauteurs,
 //! mêmes places ; l'arrivée des données ne déplace rien.
@@ -9,6 +10,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
+use super::icons::{self, Icon};
 use super::{cell, theme};
 use crate::common::num;
 use crate::table::layout::{Placed, Prefs};
@@ -38,8 +40,6 @@ pub struct GridState {
 pub struct Output {
     /// Ouvrir le détail de cette ligne (rang dans les données)
     pub open: Option<usize>,
-    /// Un interrupteur cliqué
-    pub switch: Option<usize>,
     /// La disposition a changé : à enregistrer
     pub layout_changed: bool,
     pub query_changed: bool,
@@ -60,6 +60,8 @@ struct Frame {
     /// La fenêtre visible, à l'écran
     view: Rect,
     columns: Vec<Placed>,
+    /// La largeur de la colonne de sélection, nulle quand rien ne se coche
+    gutter_w: f32,
     pinned_w: f32,
     row_h: f32,
 }
@@ -67,8 +69,11 @@ struct Frame {
 impl Frame {
     /// La cellule de la colonne `c` pour la ligne dont le haut est à `top`
     fn cell(&self, c: &Placed, top: f32, h: f32) -> Rect {
-        let x =
-            if c.pinned { self.view.left() + GUTTER_W + c.x } else { self.origin.x + GUTTER_W + self.pinned_w + c.x };
+        let x = if c.pinned {
+            self.view.left() + self.gutter_w + c.x
+        } else {
+            self.origin.x + self.gutter_w + self.pinned_w + c.x
+        };
         Rect::from_min_size(Pos2::new(x, top), Vec2::new(c.width, h))
     }
 
@@ -79,10 +84,14 @@ impl Frame {
 
 /// La disposition des colonnes dans `width` points, et la largeur totale du contenu
 fn arrange(schema: &Schema, prefs: &Prefs, width: f32) -> (Vec<Placed>, f32, f32) {
-    let columns = prefs.place(schema, width - GUTTER_W);
+    let columns = prefs.place(schema, width - gutter_w(schema));
     let pinned_w: f32 = columns.iter().filter(|c| c.pinned).map(|c| c.width).sum();
-    let total: f32 = columns.iter().map(|c| c.width).sum::<f32>() + GUTTER_W;
+    let total: f32 = columns.iter().map(|c| c.width).sum::<f32>() + gutter_w(schema);
     (columns, pinned_w, total)
+}
+
+const fn gutter_w(schema: &Schema) -> f32 {
+    if schema.selectable { GUTTER_W } else { 0.0 }
 }
 
 impl Grid<'_> {
@@ -100,6 +109,7 @@ impl Grid<'_> {
                 origin,
                 view: Rect::from_min_size(origin + view.min.to_vec2(), view.size()),
                 columns,
+                gutter_w: gutter_w(self.schema),
                 pinned_w,
                 row_h,
             };
@@ -142,11 +152,14 @@ impl Grid<'_> {
             self.cell(ui, frame.cell(c, top, frame.row_h), c, data);
         }
         self.pinned_cells(ui, frame, (top, data), fill);
-        let gutter = Rect::from_min_size(Pos2::new(frame.view.left(), top), Vec2::new(GUTTER_W, frame.row_h));
-        ui.painter().rect_filled(gutter, 0.0, fill.unwrap_or(theme::BG));
-        let check = ui.interact(gutter, Id::unique(("check", self.schema.id, key)), Sense::click());
-        cell::checkbox(ui, gutter.center(), selected, check.hovered() || resp.hovered());
+        let check = self.schema.selectable.then(|| self.checkbox(ui, frame, (top, key), (selected, fill, &resp)));
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::BORDER));
+        if !self.schema.selectable {
+            // Rien à cocher ni à basculer : le chevron dit que la ligne s'ouvre
+            let at = Pos2::new(rect.right() - 8.0, rect.center().y);
+            let ink = if resp.hovered() { theme::TEXT } else { theme::MUTED };
+            icons::paint(ui.painter(), Icon::ChevronRight, Rect::from_center_size(at, Vec2::splat(10.0)), ink);
+        }
         if state.open == Some(key) {
             let bar = Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height()));
             ui.painter().rect_filled(bar, 0.0, theme::PRIMARY);
@@ -155,22 +168,37 @@ impl Grid<'_> {
             let ring = Stroke::new(1.0, theme::PRIMARY.gamma_multiply(0.7));
             ui.painter().rect_stroke(rect.shrink(0.5), 0.0, ring, StrokeKind::Inside);
         }
-        if check.clicked() {
+        if check.as_ref().is_some_and(egui::Response::clicked) {
             self.select(ui, at, state);
         } else if resp.clicked() {
             self.click(ui, (at, data), state, out);
         }
-        if resp.hovered() || check.hovered() {
+        if resp.hovered() || check.is_some_and(|c| c.hovered()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
+    }
+
+    /// La case d'une ligne, dans sa colonne à gauche
+    fn checkbox(
+        &self,
+        ui: &egui::Ui,
+        frame: &Frame,
+        (top, key): (f32, u64),
+        (selected, fill, row): (bool, Option<Color32>, &egui::Response),
+    ) -> egui::Response {
+        let gutter = Rect::from_min_size(Pos2::new(frame.view.left(), top), Vec2::new(frame.gutter_w, frame.row_h));
+        ui.painter().rect_filled(gutter, 0.0, fill.unwrap_or(theme::BG));
+        let check = ui.interact(gutter, Id::unique(("check", self.schema.id, key)), Sense::click());
+        cell::checkbox(ui, gutter.center(), selected, check.hovered() || row.hovered());
+        check
     }
 
     fn pinned_cells(&self, ui: &egui::Ui, frame: &Frame, (top, data): (f32, usize), fill: Option<Color32>) {
         if frame.pinned_w <= 0.0 {
             return;
         }
-        let back =
-            Rect::from_min_size(Pos2::new(frame.view.left() + GUTTER_W, top), Vec2::new(frame.pinned_w, frame.row_h));
+        let left = frame.view.left() + frame.gutter_w;
+        let back = Rect::from_min_size(Pos2::new(left, top), Vec2::new(frame.pinned_w, frame.row_h));
         ui.painter().rect_filled(back, 0.0, theme::BG);
         if let Some(fill) = fill {
             ui.painter().rect_filled(back, 0.0, fill);
@@ -189,23 +217,17 @@ impl Grid<'_> {
         cell::paint(ui, rect, &self.rows.cell(data, column.field));
     }
 
-    /// Un clic : maj étend la sélection, ctrl l'ajoute, sinon la ligne s'ouvre
+    /// Un clic ouvre la ligne ; là où l'on coche, maj étend la sélection et ctrl l'ajoute
     fn click(&self, ui: &egui::Ui, (at, data): (usize, usize), state: &mut GridState, out: &mut Output) {
-        let key = self.rows.key(data);
         let modifiers = ui.input(|i| i.modifiers);
-        if modifiers.command || modifiers.shift {
+        if self.schema.selectable && (modifiers.command || modifiers.shift) {
             self.select(ui, at, state);
             return;
         }
+        let key = self.rows.key(data);
         state.cursor = Some(key);
-        let is_switch =
-            self.schema.columns.iter().any(|c| matches!(self.rows.cell(data, c.field), crate::table::Cell::Switch(_)));
-        if is_switch {
-            out.switch = Some(data);
-        } else {
-            state.open = Some(key);
-            out.open = Some(data);
-        }
+        state.open = Some(key);
+        out.open = Some(data);
     }
 
     fn select(&self, ui: &egui::Ui, at: usize, state: &mut GridState) {
@@ -232,8 +254,8 @@ fn row_fill((open, selected): (bool, bool), hovered: bool) -> Option<Color32> {
     }
 }
 
-/// ↑ ↓ (ou j k) déplacent le curseur, Entrée ouvre, Espace sélectionne, Ctrl+A prend tout,
-/// Échap ferme le détail puis vide la sélection
+/// ↑ ↓ (ou j k) déplacent le curseur, Entrée ouvre, Échap ferme le détail ; là où l'on coche,
+/// Espace sélectionne, Ctrl+A prend tout et Échap vide ensuite la sélection
 fn keyboard(ui: &egui::Ui, grid: &Grid<'_>, state: &mut GridState, out: &mut Output) {
     if ui.ctx().egui_wants_keyboard_input() || egui::Popup::is_any_open(ui.ctx()) || grid.order.is_empty() {
         return;
@@ -264,11 +286,11 @@ fn keyboard(ui: &egui::Ui, grid: &Grid<'_>, state: &mut GridState, out: &mut Out
             state.open = Some(key);
             out.open = Some(data);
         }
-        if pressed(egui::Key::Space) && !state.selected.remove(&key) {
+        if grid.schema.selectable && pressed(egui::Key::Space) && !state.selected.remove(&key) {
             state.selected.insert(key);
         }
     }
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
+    if grid.schema.selectable && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A)) {
         state.selected = grid.order.iter().map(|&r| grid.rows.key(r as usize)).collect();
     }
 }
@@ -300,13 +322,21 @@ fn header(
         header_cell(ui, grid.schema, (frame, c), (prefs, query), out);
     }
     if frame.pinned_w > 0.0 {
-        let back = Rect::from_min_size(bar.min + Vec2::new(GUTTER_W, 0.0), Vec2::new(frame.pinned_w, HEADER_H));
+        let back = Rect::from_min_size(bar.min + Vec2::new(frame.gutter_w, 0.0), Vec2::new(frame.pinned_w, HEADER_H));
         ui.painter().rect_filled(back, 0.0, theme::BG);
     }
     for c in frame.columns.iter().filter(|c| c.pinned) {
         header_cell(ui, grid.schema, (frame, c), (prefs, query), out);
     }
-    let gutter = Rect::from_min_size(bar.min, Vec2::new(GUTTER_W, HEADER_H));
+    if grid.schema.selectable {
+        check_all(ui, grid, (bar, frame.gutter_w), state);
+    }
+    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, theme::BORDER_HI));
+}
+
+/// La case de l'en-tête : tout cocher, ou tout décocher
+fn check_all(ui: &egui::Ui, grid: &Grid<'_>, (bar, width): (Rect, f32), state: &mut GridState) {
+    let gutter = Rect::from_min_size(bar.min, Vec2::new(width, HEADER_H));
     ui.painter().rect_filled(gutter, 0.0, theme::BG);
     let all = ui.interact(gutter, Id::unique(("check-all", grid.schema.id)), Sense::click());
     let full = !grid.order.is_empty() && state.selected.len() >= grid.order.len();
@@ -318,7 +348,6 @@ fn header(
             state.selected = grid.order.iter().map(|&r| grid.rows.key(r as usize)).collect();
         }
     }
-    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1.0, theme::BORDER_HI));
 }
 
 fn header_cell(
@@ -481,7 +510,8 @@ pub fn columns_menu(ui: &mut egui::Ui, schema: &Schema, prefs: &mut Prefs, out: 
 pub fn skeleton(ui: &mut egui::Ui, schema: &'static Schema, prefs: &Prefs) {
     let area = ui.available_rect_before_wrap();
     let (columns, pinned_w, _) = arrange(schema, prefs, area.width());
-    let frame = Frame { origin: area.min, view: area, columns, pinned_w, row_h: schema.row_height };
+    let gutter_w = gutter_w(schema);
+    let frame = Frame { origin: area.min, view: area, columns, gutter_w, pinned_w, row_h: schema.row_height };
     let painter = ui.painter().with_clip_rect(area);
     let phase = super::motion::cycle(ui.ctx(), super::motion::SHIMMER);
     let count = num::usize_of(((area.height() - HEADER_H) / schema.row_height).ceil()).max(1);
@@ -505,4 +535,84 @@ pub fn skeleton(ui: &mut egui::Ui, schema: &'static Schema, prefs: &Prefs) {
     }
     painter.hline(area.x_range(), area.top() + HEADER_H - 0.5, Stroke::new(1.0, theme::BORDER_HI));
     ui.allocate_rect(area, Sense::hover());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::{Cell, Value};
+    use crate::views::ViewId;
+
+    struct Two;
+
+    impl Rows for Two {
+        fn len(&self) -> usize {
+            2
+        }
+
+        fn value(&self, _: usize, _: usize) -> Value<'_> {
+            Value::Empty
+        }
+
+        fn cell(&self, _: usize, _: usize) -> Cell<'_> {
+            Cell::Empty
+        }
+
+        fn key(&self, row: usize) -> u64 {
+            row as u64 + 1
+        }
+    }
+
+    /// Un clic avec `modifiers` au début de la deuxième ligne (là où se trouve la case quand il
+    /// y en a une, puis en son milieu), ou les touches `keys` : ce que la grille en garde
+    fn after(view: ViewId, modifiers: egui::Modifiers, x: Option<f32>, keys: &[egui::Key]) -> GridState {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let schema = view.schema();
+        let grid = Grid { schema, rows: &Two, order: &[0, 1] };
+        let (mut state, mut prefs, mut query) = (GridState::default(), Prefs::default(), Query::default());
+        let mut frame = |events: Vec<egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0)));
+            let input = egui::RawInput { screen_rect, events, ..Default::default() };
+            let mut done = ctx.run_ui(input, |ui| {
+                grid.show(ui, &mut state, &mut prefs, &mut query);
+            });
+            done.textures_delta.clear();
+        };
+        frame(vec![egui::Event::ModifiersChanged(modifiers)]);
+        if let Some(x) = x {
+            let pos = Pos2::new(x, HEADER_H + schema.row_height * 1.5);
+            let button = egui::PointerButton::Primary;
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![egui::Event::PointerButton { pos, button, pressed: true, modifiers }]);
+            frame(vec![egui::Event::PointerButton { pos, button, pressed: false, modifiers }]);
+        }
+        for &key in keys {
+            frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        }
+        state
+    }
+
+    #[test]
+    fn in_settings_every_click_opens_and_nothing_gets_selected() {
+        let none = egui::Modifiers::NONE;
+        for modifiers in [none, egui::Modifiers::COMMAND, egui::Modifiers::SHIFT] {
+            for x in [10.0, 400.0] {
+                let s = after(ViewId::Settings, modifiers, Some(x), &[]);
+                assert_eq!((s.open, s.selected.len()), (Some(2), 0), "{modifiers:?} à {x}");
+            }
+        }
+        let s = after(ViewId::Settings, none, None, &[egui::Key::ArrowDown, egui::Key::Space, egui::Key::Enter]);
+        assert_eq!((s.open, s.selected.len()), (Some(1), 0));
+        assert!(after(ViewId::Settings, egui::Modifiers::COMMAND, None, &[egui::Key::A]).selected.is_empty());
+    }
+
+    #[test]
+    fn elsewhere_the_selection_stays() {
+        let none = egui::Modifiers::NONE;
+        let ticked = after(ViewId::Findings, none, Some(10.0), &[]);
+        assert_eq!((ticked.open, ticked.selected.len()), (None, 1));
+        assert_eq!(after(ViewId::Findings, none, Some(400.0), &[]).open, Some(2));
+        assert_eq!(after(ViewId::Findings, egui::Modifiers::COMMAND, None, &[egui::Key::A]).selected.len(), 2);
+    }
 }

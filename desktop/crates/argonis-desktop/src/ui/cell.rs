@@ -64,7 +64,6 @@ pub fn paint(ui: &egui::Ui, rect: Rect, cell: &Cell<'_>) {
                 x += badge(ui, &p, Pos2::new(x, inner.center().y), mark, (color(*tone), inner.right() - x)) + 4.0;
             }
         }
-        Cell::Switch(on) => switch(&p, inner.left_center(), *on),
     }
 }
 
@@ -105,16 +104,6 @@ pub fn badge(ui: &egui::Ui, p: &egui::Painter, at: Pos2, s: &str, (ink, max): (C
     p.rect_filled(rect, theme::r(theme::R_XS), theme::tint(ink, 0.14));
     p.galley(Pos2::new(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g, ink);
     size.x
-}
-
-/// Un interrupteur dessiné (le clic sur la ligne le bascule)
-pub fn switch(p: &egui::Painter, at: Pos2, on: bool) {
-    let track = Rect::from_min_size(Pos2::new(at.x, at.y - 10.0), Vec2::new(36.0, 20.0));
-    p.rect_filled(track, 0.0, if on { theme::PRIMARY } else { theme::INSET });
-    p.rect_stroke(track, 0.0, Stroke::new(1.0, theme::BORDER_HI), StrokeKind::Inside);
-    let x = track.left() + if on { 26.0 } else { 10.0 };
-    let knob = Rect::from_center_size(Pos2::new(x, at.y), Vec2::splat(14.0));
-    p.rect_filled(knob, 0.0, if on { Color32::WHITE } else { theme::SUB2 });
 }
 
 /// La case de sélection, discrète tant qu'on ne survole ni ne coche

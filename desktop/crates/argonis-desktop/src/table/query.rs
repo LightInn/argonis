@@ -202,6 +202,7 @@ mod tests {
         ],
         columns: &[],
         row_height: 40.0,
+        selectable: true,
     };
 
     struct Data(Vec<(&'static str, f64, &'static str)>);

@@ -268,12 +268,6 @@ fn body(
     if done.query_changed || done.open.is_some() {
         ui.ctx().request_repaint();
     }
-    if let Some(row) = done.switch
-        && let Some(detail) = (screen.detail)(row)
-        && let Some(act) = detail.acts.into_iter().next()
-    {
-        out.intents.push((act.intent, String::new()));
-    }
 }
 
 fn tiles(ui: &mut egui::Ui, screen: &Screen<'_>, t: &mut TableState, out: &mut Out) {
@@ -441,7 +435,6 @@ fn cell_text(cell: &Cell<'_>) -> String {
         Cell::Lines(a, b, _) => format!("{a} — {b}"),
         Cell::Score(n, _) => n.to_string(),
         Cell::Marks(m) => m.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(" "),
-        Cell::Switch(on) => (if *on { "oui" } else { "non" }).to_owned(),
     };
     let s = text::line(&s).into_owned();
     // Une cellule qu'un tableur lirait comme une formule est écrite comme du texte

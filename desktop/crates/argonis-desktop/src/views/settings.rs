@@ -1,5 +1,6 @@
-//! « Comment se comporte ce poste ? » : un réglage par ligne, les serveurs appairés compris. Une
-//! case se bascule d'un clic sur sa ligne ; le reste s'ouvre à droite, avec ses boutons.
+//! « Comment se comporte ce poste ? » : un réglage par ligne, les serveurs appairés compris.
+//! Toutes les lignes se comportent de même : la valeur dit l'état actuel, un clic (ou Entrée)
+//! ouvre à droite de quoi le changer, sans rien changer par lui-même.
 
 use std::borrow::Cow;
 
@@ -20,7 +21,7 @@ const GROUPS: &[(&str, &str)] = &[
 const GROUP: usize = 0;
 const NAME: usize = 1;
 const HINT: usize = 2;
-const CONTROL: usize = 3;
+const STATE: usize = 3;
 
 pub static SCHEMA: Schema = Schema {
     id: "settings",
@@ -31,11 +32,12 @@ pub static SCHEMA: Schema = Schema {
         Field::new("value", "Valeur", Kind::Text),
     ],
     columns: &[
-        Column::new(GROUP, 130.0, Shape::Text),
-        Column::new(NAME, 320.0, Shape::Lines).flex(3.0),
-        Column::new(CONTROL, 240.0, Shape::Text).flex(1.0),
+        Column::new(GROUP, 120.0, Shape::Text),
+        Column::new(NAME, 280.0, Shape::Lines).flex(3.0),
+        Column::new(STATE, 220.0, Shape::Text).flex(1.0),
     ],
     row_height: 52.0,
+    selectable: false,
 };
 
 pub fn presets() -> Vec<Preset> {
@@ -48,7 +50,7 @@ pub fn presets() -> Vec<Preset> {
     ]
 }
 
-/// Ce que change un clic sur un réglage
+/// Ce que change un bouton du panneau
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
     ReduceMotion(bool),
@@ -61,12 +63,6 @@ pub enum Change {
     Mcp(bool),
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Control {
-    Switch(bool, Change),
-    Value(String, Tone),
-}
-
 #[derive(Debug)]
 pub struct SettingRow {
     pub id: String,
@@ -74,7 +70,8 @@ pub struct SettingRow {
     pub group: &'static str,
     pub name: String,
     pub hint: String,
-    pub control: Control,
+    /// L'état actuel, et sa teinte
+    pub state: (String, Tone),
     pub acts: Vec<Act>,
 }
 
@@ -91,10 +88,7 @@ impl Rows for SettingRows {
             GROUP => Value::text(s.group),
             NAME => Value::text(s.name.as_str()),
             HINT => Value::text(s.hint.as_str()),
-            CONTROL => match &s.control {
-                Control::Switch(on, _) => Value::text(if *on { "activé" } else { "désactivé" }),
-                Control::Value(v, _) => Value::text(v.as_str()),
-            },
+            STATE => Value::text(s.state.0.as_str()),
             _ => Value::Empty,
         }
     }
@@ -106,10 +100,7 @@ impl Rows for SettingRows {
                 Cell::Text(Cow::Borrowed(SCHEMA.fields.get(GROUP).map_or("", |f| f.choice_label(s.group))), Tone::Muted)
             }
             NAME => Cell::Lines(Cow::Borrowed(&s.name), Cow::Borrowed(&s.hint), Tone::Muted),
-            CONTROL => match &s.control {
-                Control::Switch(on, _) => Cell::Switch(*on),
-                Control::Value(v, tone) => Cell::Text(Cow::Borrowed(v), *tone),
-            },
+            STATE => Cell::Text(Cow::Borrowed(&s.state.0), s.state.1),
             _ => Cell::Empty,
         }
     }
@@ -121,11 +112,11 @@ impl Rows for SettingRows {
 
 pub fn detail(rows: &SettingRows, row: usize) -> Option<Detail> {
     let s = rows.0.get(row)?;
-    let mut blocks = vec![Block::Text(s.hint.clone(), Tone::Neutral)];
-    if let Control::Value(v, tone) = &s.control
-        && !v.is_empty()
-    {
-        blocks.push(Block::Text(v.clone(), *tone));
+    let (state, tone) = &s.state;
+    let mut blocks =
+        vec![Block::Facts(vec![("Actuellement", state.clone(), *tone)]), Block::Text(s.hint.clone(), Tone::Neutral)];
+    if s.acts.is_empty() {
+        blocks.push(Block::Text("Rien à changer ici pour l'instant.".into(), Tone::Muted));
     }
     Some(Detail {
         title: s.name.clone(),

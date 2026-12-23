@@ -169,6 +169,7 @@ mod tests {
             Column::new(2, 100.0, Shape::Text).hidden(),
         ],
         row_height: 40.0,
+        selectable: true,
     };
 
     fn widths(p: &Prefs, available: f32) -> Vec<(usize, f32, f32)> {

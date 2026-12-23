@@ -102,7 +102,6 @@ pub enum Cell<'a> {
     Dot(Cow<'a, str>, Tone),
     /// De petites marques (KEV, EXPO…)
     Marks(Vec<(&'static str, Tone)>),
-    Switch(bool),
 }
 
 /// La forme d'une colonne : son squelette a exactement celle de ses cellules
@@ -152,6 +151,8 @@ pub struct Schema {
     pub fields: &'static [Field],
     pub columns: &'static [Column],
     pub row_height: f32,
+    /// Les lignes se cochent pour agir à plusieurs ; sinon un clic n'a qu'un effet : ouvrir
+    pub selectable: bool,
 }
 
 impl Schema {

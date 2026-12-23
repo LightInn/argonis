@@ -66,6 +66,7 @@ pub static SCHEMA: Schema = Schema {
         Column::new(LOT, 160.0, Shape::Text).hidden(),
     ],
     row_height: 52.0,
+    selectable: true,
 };
 
 pub fn presets() -> Vec<Preset> {

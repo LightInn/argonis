@@ -62,6 +62,7 @@ pub static SCHEMA: Schema = Schema {
         Column::new(SEVERITY, 100.0, Shape::Badge).hidden(),
     ],
     row_height: 52.0,
+    selectable: true,
 };
 
 pub fn presets() -> Vec<Preset> {

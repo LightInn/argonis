@@ -1,5 +1,11 @@
 # Changelog — Argonis Desktop
 
+## [0.18.1] - 2026-12-23
+
+### Corrections
+
+- **Réglages :** toutes les lignes se comportent de la même façon, un clic ou Entrée ouvre à droite de quoi changer le réglage avec ce que fera chaque bouton, et la sélection multiple disparaît de cette vue.
+
 ## [0.18.0] - 2026-12-23
 
 ### Nouveautés

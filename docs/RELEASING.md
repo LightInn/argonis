@@ -55,3 +55,38 @@ npm run beta                  # tag + push : desktop.yml publie une préversion 
 
 Personne n'est basculé sur une préversion. Le détail des mises à jour du desktop est dans
 [desktop/docs/RELEASING.md](../desktop/docs/RELEASING.md).
+
+### Signer le flux de mise à jour
+
+Sans clé, une copie installée se fie au HTTPS de GitHub et au SHA-256 du flux : qui peut publier
+une release peut lui faire installer un programme. Avec une clé, elle exige en plus la signature
+de `update.json`, faite avec une clé privée que GitHub ne sert pas.
+
+Une fois pour toutes, sur un poste de confiance (OpenSSL 3 ou plus récent, pas le LibreSSL de
+macOS) :
+
+```sh
+openssl genpkey -algorithm ed25519 -out argonis-update.pem
+openssl pkey -in argonis-update.pem -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n'
+```
+
+Puis dans le dépôt GitHub :
+
+1. la variable de dépôt `ARGONIS_UPDATE_KEY` : la clé publique, les 64 chiffres affichés ;
+2. l'environnement `desktop-release` (Settings → Environments) avec au moins un relecteur
+   obligatoire, et limité aux tags `desktop-v*` ;
+3. dans cet environnement, et non dans les secrets du dépôt, le secret
+   `ARGONIS_UPDATE_SIGNING_KEY` : le contenu de `argonis-update.pem` ;
+4. une règle (ruleset) qui réserve la création des tags `desktop-v*`.
+
+Gardez une copie hors ligne de la clé privée, puis effacez le fichier. Sans les points 2 à 4, qui
+peut pousser un commit et un tag peut faire signer son propre programme, ou lire la clé depuis un
+script de publication modifié.
+
+- La clé publique est compilée dans les versions construites **après** ce réglage. Les versions plus
+  anciennes continuent de se mettre à jour sans vérifier.
+- **Une clé privée perdue bloque la mise à jour automatique** des copies qui portent la clé
+  publique : leurs utilisateurs devront télécharger la version suivante à la main.
+- La publication échoue si la clé publique et la clé privée ne vont pas ensemble, ou si la privée
+  manque alors que la publique est posée.
+

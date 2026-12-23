@@ -97,6 +97,9 @@ jobs:
             echo "ARGONIS_DESKTOP_VERSION=${GITHUB_REF_NAME#desktop-v}" >> "$GITHUB_ENV"
           fi
       - name: binaire
+        # La clé publique compilée dans l'application : avec elle, un flux non signé est refusé
+        env:
+          ARGONIS_UPDATE_KEY: ${{ vars.ARGONIS_UPDATE_KEY }}
         run: cargo build --release --locked --target ${{ matrix.target }} -p argonis-desktop
       - name: budget de taille
         if: runner.os == 'Linux'
@@ -138,6 +141,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
     needs: build
     runs-on: ubuntu-latest
+    # La clé de signature des mises à jour vit dans cet environnement : y exiger une approbation
+    # et le réserver aux tags desktop-v* (docs/RELEASING.md)
+    environment: desktop-release
     permissions:
       contents: write
     steps:
@@ -147,6 +153,9 @@ jobs:
           path: desktop/dist
           merge-multiple: true
       - name: flux de mise à jour
+        env:
+          ARGONIS_UPDATE_KEY: ${{ vars.ARGONIS_UPDATE_KEY }}
+          ARGONIS_UPDATE_SIGNING_KEY: ${{ secrets.ARGONIS_UPDATE_SIGNING_KEY }}
         run: |
           v="${GITHUB_REF_NAME#desktop-v}"
           bash tools/release/feed.sh "$v" feed \
@@ -168,5 +177,5 @@ jobs:
           # Les fichiers du flux sont joints à la release : les copies installées les y lisent
           # (platform/update.rs). --latest=false : « Latest » reste au serveur Argonis, dont la
           # mise à jour lit /releases/latest.
-          gh release create "$TAG" dist/* feed/update.json feed/*.gz --title "Argonis Desktop $v" \
+          gh release create "$TAG" dist/* feed/update.json* feed/*.gz --title "Argonis Desktop $v" \
             --notes-file notes.md $pre --verify-tag --latest=false

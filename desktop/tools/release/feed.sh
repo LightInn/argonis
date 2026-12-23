@@ -3,6 +3,10 @@
 # src/platform/update.rs) ; la CI les joint à la release GitHub :
 #   argonis-desktop-<plateforme>.gz   le programme, compressé
 #   update.json                       {"version": …, "assets": {"<plateforme>": {"file", "sha256", "size"}}}
+#   update.json.sig                   signature Ed25519 de update.json, quand la clé est fournie :
+#                                     ARGONIS_UPDATE_SIGNING_KEY (clé privée PEM, secret de la CI) et
+#                                     ARGONIS_UPDATE_KEY (clé publique en hexadécimal, celle compilée
+#                                     dans l'application). OpenSSL 3 (OPENSSL pour en choisir un).
 # Le SHA-256 et la taille sont ceux du programme décompressé : l'application vérifie les deux
 # avant d'installer quoi que ce soit.
 #
@@ -36,3 +40,21 @@ for pair in "$@"; do
 done
 printf '{"version":"%s","assets":{%s}}\n' "$version" "$assets" >"$out/update.json"
 echo "feed.sh: $out/update.json ($version)"
+
+openssl=${OPENSSL:-openssl}
+signing=${ARGONIS_UPDATE_SIGNING_KEY:-}
+public=${ARGONIS_UPDATE_KEY:-}
+rm -f "$out/update.json.sig"
+if [ -z "$signing" ]; then
+    # Des applications compilées avec la clé refuseraient une release non signée
+    [ -z "$public" ] || die "ARGONIS_UPDATE_KEY est posée mais pas la clé privée : la release serait refusée"
+    exit 0
+fi
+[ -n "$public" ] || die "clé privée sans ARGONIS_UPDATE_KEY : l'application n'aurait rien pour vérifier"
+key=$(mktemp)
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$signing" >"$key"
+derived=$("$openssl" pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+[ "$derived" = "$(tr 'A-F' 'a-f' <<<"$public")" ] || die "la clé privée ne correspond pas à ARGONIS_UPDATE_KEY"
+"$openssl" pkeyutl -sign -rawin -inkey "$key" -in "$out/update.json" -out "$out/update.json.sig"
+echo "feed.sh: $out/update.json.sig"

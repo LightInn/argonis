@@ -30,8 +30,12 @@ rfd = "0.18.0"
 rqrr = { version = "0.11.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-# Une mise à jour n'est installée que si son SHA-256 est celui que sa version annonce
+# Une mise à jour n'est installée que si son SHA-256 est celui que sa version annonce, et son
+# flux signé quand la clé publique est posée à la compilation
 sha2 = "0.11.3"
+# Déjà là pour TLS : vérifie la signature Ed25519 du flux
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
+hex = "0.4.3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

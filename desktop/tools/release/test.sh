@@ -46,4 +46,21 @@ grep -q '"linux-x64":{"file":"argonis-desktop-linux-x64.gz"' "$tmp/feed/update.j
 grep -q '"size":1' "$tmp/feed/update.json" || fail "taille"
 gzip -dc "$tmp/feed/argonis-desktop-linux-x64.gz" | grep -qx x || fail "archive"
 ! bash "$here/feed.sh" latest "$tmp/f2" linux-x64="$tmp/bin" 2>/dev/null || fail "version invalide acceptée"
+# La signature du flux demande OpenSSL 3 (LibreSSL de macOS ne signe pas en Ed25519)
+ssl=${OPENSSL:-openssl}
+if "$ssl" genpkey -algorithm ed25519 -out "$tmp/key.pem" 2>/dev/null; then
+    public=$("$ssl" pkey -in "$tmp/key.pem" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+    private=$(cat "$tmp/key.pem")
+    OPENSSL="$ssl" ARGONIS_UPDATE_KEY="$public" ARGONIS_UPDATE_SIGNING_KEY="$private" \
+        bash "$here/feed.sh" 0.2.0 "$tmp/signed" linux-x64="$tmp/bin" >/dev/null
+    "$ssl" pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem"
+    "$ssl" pkeyutl -verify -rawin -pubin -inkey "$tmp/pub.pem" -in "$tmp/signed/update.json" \
+        -sigfile "$tmp/signed/update.json.sig" >/dev/null || fail "signature du flux"
+    ! ARGONIS_UPDATE_KEY="$public" bash "$here/feed.sh" 0.2.0 "$tmp/f3" linux-x64="$tmp/bin" >/dev/null 2>&1 \
+        || fail "release non signée acceptée alors que la clé publique est posée"
+    ! OPENSSL="$ssl" ARGONIS_UPDATE_KEY=00 ARGONIS_UPDATE_SIGNING_KEY="$private" \
+        bash "$here/feed.sh" 0.2.0 "$tmp/f4" linux-x64="$tmp/bin" >/dev/null 2>&1 || fail "clés dépareillées acceptées"
+else
+    echo "release tools : signature non testée (OpenSSL 3 absent)"
+fi
 echo "release tools : OK"

@@ -2,9 +2,17 @@
 //! la télécharge en arrière-plan et s'échange avec elle quand la personne clique l'avis de la barre
 //! d'état.
 //!
+//! Le flux se lit en HTTPS seulement, ses réponses sont plafonnées, et le programme n'est gardé que
+//! s'il a la taille et le SHA-256 annoncés, et si la version du flux est celle de sa release. Quand
+//! la clé publique Ed25519 est posée à la compilation (`ARGONIS_UPDATE_KEY`), le flux doit en plus
+//! être signé : déposer des fichiers sur une release ne suffit plus à installer un programme chez
+//! les utilisateurs. La signature ne vaut que ce que vaut l'accès à la clé privée : qui peut faire
+//! tourner la CI de publication avec elle peut signer (voir docs/RELEASING.md).
+//!
 //! Le flux, ce sont les releases GitHub du dépôt (public) : la plus récente release stable
 //! `desktop-v*` (ni brouillon ni bêta) porte deux fichiers que la CI écrit (`tools/release/feed.sh`) :
 //! * `update.json` : la version et, par plateforme, le fichier du programme, sa taille et son SHA-256 ;
+//! * `update.json.sig` : la signature du fichier précédent, quand les releases sont signées ;
 //! * `argonis-desktop-<plateforme>.gz` : le programme, compressé.
 //!
 //! Une version publiée (stable ou bêta) suit la dernière version stable ; toute autre compilation
@@ -25,6 +33,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use eframe::egui;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -33,6 +42,13 @@ use crate::common::version::{RELEASES_API, RELEASES_URL, VERSION};
 
 /// L'index du flux, à côté du programme
 pub const MANIFEST: &str = "update.json";
+/// La signature de l'index
+const SIGNATURE: &str = "update.json.sig";
+/// La clé publique Ed25519 des mises à jour (64 chiffres hexadécimaux), posée à la compilation
+const UPDATE_KEY: Option<&str> = option_env!("ARGONIS_UPDATE_KEY");
+/// Au-delà, une réponse n'est pas celle qu'on attend
+const MAX_RELEASES: u64 = 8 << 20;
+const MAX_MANIFEST: u64 = 64 << 10;
 /// Le nom de la plateforme de ce binaire dans le flux ; None là où rien n'est publié
 pub const TARGET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("windows-x64")
@@ -176,9 +192,13 @@ impl Asset {
 
 /// Ce qu'un manifeste offre à ce binaire : la version et le programme à chercher quand elle est
 /// plus récente que `current` et publiée pour `target`, None quand il n'y a rien à faire
-fn offer(manifest: &str, current: Version, target: &str) -> Result<Option<(String, Asset)>, String> {
+fn offer(manifest: &str, current: Version, tagged: Version, target: &str) -> Result<Option<(String, Asset)>, String> {
     let m: Manifest = serde_json::from_str(manifest).map_err(|e| format!("flux illisible : {e}"))?;
     let new = Version::parse(&m.version).ok_or_else(|| format!("version du flux illisible : {}", m.version))?;
+    // Un flux signé d'une autre release (une bêta, une ancienne) rejoué sous ce tag est refusé
+    if new != tagged {
+        return Err(format!("le flux ({}) n'est pas celui de cette release", m.version));
+    }
     if new <= current {
         return Ok(None);
     }
@@ -188,12 +208,22 @@ fn offer(manifest: &str, current: Version, target: &str) -> Result<Option<(Strin
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+/// Une réponse lue en entier, jusqu'à `max` octets : au-delà, elle est refusée
+fn read_capped(body: impl Read, max: u64) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    body.take(max + 1).read_to_end(&mut out).map_err(|e| format!("téléchargement coupé : {e}"))?;
+    if out.len() as u64 > max {
+        return Err("réponse du flux trop longue : refusée".to_owned());
+    }
+    Ok(out)
+}
+
+/// Le manifeste est-il signé par la clé `key` (hexadécimal) ?
+fn verify(manifest: &[u8], signature: &[u8], key: &str) -> Result<(), String> {
+    let key = hex::decode(key.trim()).map_err(|_| "clé de mise à jour illisible".to_owned())?;
+    UnparsedPublicKey::new(&ED25519, key)
+        .verify(manifest, signature)
+        .map_err(|_| "signature du flux refusée".to_owned())
 }
 
 /// Le SHA-256 d'un fichier, None quand il est illisible
@@ -206,7 +236,7 @@ fn file_sha256(path: &Path) -> Option<String> {
         let Some(read) = buf.get(..n).filter(|r| !r.is_empty()) else { break };
         h.update(read);
     }
-    Some(hex(&h.finalize()))
+    Some(hex::encode(h.finalize()))
 }
 
 // ---- Les fichiers à côté du programme
@@ -222,7 +252,8 @@ pub fn beside(exe: &Path, ext: &str) -> PathBuf {
 /// Le programme compressé lu dans `body` et écrit dans `to`, gardé seulement si sa taille et son
 /// SHA-256 sont ceux du flux (par un fichier `.part` : `to` est entier ou absent)
 fn stage(body: impl Read, asset: &Asset, to: &Path) -> Result<(), String> {
-    let part = beside(to, "part");
+    // Un fichier par processus : deux instances ne s'écrivent pas l'une sur l'autre
+    let part = beside(to, &format!("part{}", std::process::id()));
     let done = (|| {
         let mut out = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
         // Un octet de plus que la taille dite : un fichier plus long est vu sans être écrit en entier
@@ -238,7 +269,7 @@ fn stage(body: impl Read, asset: &Asset, to: &Path) -> Result<(), String> {
             size += n as u64;
         }
         out.sync_all().map_err(|e| e.to_string())?;
-        if size != asset.size || !hex(&h.finalize()).eq_ignore_ascii_case(&asset.sha256) {
+        if size != asset.size || !hex::encode(h.finalize()).eq_ignore_ascii_case(&asset.sha256) {
             return Err("le programme téléchargé n'est pas celui que décrit le flux".to_owned());
         }
         make_executable(&part);
@@ -285,7 +316,15 @@ pub fn can_replace(exe: &Path) -> bool {
 /// Ce qu'une mise à jour passée ou un téléchargement coupé a laissé à côté du programme
 fn sweep(exe: &Path) {
     let _ = std::fs::remove_file(beside(exe, "old"));
-    let _ = std::fs::remove_file(beside(&beside(exe, "new"), "part"));
+    let part = beside(&beside(exe, "new"), "part");
+    let (Some(dir), Some(prefix)) = (exe.parent(), part.file_name().and_then(std::ffi::OsStr::to_str)) else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(prefix)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Première chose d'un démarrage normal. Quand ce programme vient d'être mis en place par une
@@ -322,6 +361,8 @@ pub enum Status {
 
 struct Shared {
     status: Mutex<Status>,
+    /// Le SHA-256 du programme qui attend
+    expected: Mutex<String>,
     paused: AtomicBool,
     /// Le programme a été échangé : `relaunch` lance le nouveau
     installed: AtomicBool,
@@ -369,6 +410,7 @@ impl Updater {
     pub fn start(ctx: egui::Context, live: bool, enabled: bool) -> Self {
         let shared = Arc::new(Shared {
             status: Mutex::default(),
+            expected: Mutex::default(),
             paused: AtomicBool::new(!enabled),
             installed: AtomicBool::new(false),
             ctx,
@@ -446,7 +488,14 @@ impl Updater {
         if !matches!(self.status(), Status::Ready(_)) {
             return Err("aucune mise à jour n'attend".into());
         }
-        swap(exe, &beside(exe, "new")).map_err(|e| format!("{} : {e}", exe.display()))?;
+        // Revérifié à l'instant de l'échange : une autre instance a pu toucher au fichier
+        let staged = beside(exe, "new");
+        let expected = sync::lock(&self.shared.expected).clone();
+        if !file_sha256(&staged).is_some_and(|h| h.eq_ignore_ascii_case(&expected)) {
+            let _ = std::fs::remove_file(&staged);
+            return Err("le programme en attente a changé : il sera téléchargé de nouveau".into());
+        }
+        swap(exe, &staged).map_err(|e| format!("{} : {e}", exe.display()))?;
         self.shared.installed.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -463,6 +512,7 @@ impl Updater {
 /// heures d'entre-deux.
 fn http() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
+        .https_only(true)
         .timeout(Duration::from_secs(25))
         .user_agent(format!("argonis-desktop/{}", short(VERSION)))
         .build()
@@ -477,12 +527,12 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
         .header("Accept", "application/vnd.github+json")
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|e| e.without_url().to_string())?
-        .text()
-        .map_err(|e| e.to_string())?;
-    let Some(tag) = latest_tag(&releases)? else {
+        .map_err(|e| e.without_url().to_string())?;
+    let releases = read_capped(releases, MAX_RELEASES)?;
+    let Some(tag) = latest_tag(&String::from_utf8_lossy(&releases))? else {
         return Ok(Status::UpToDate);
     };
+    let tagged = tag.strip_prefix("desktop-v").and_then(Version::parse).ok_or("tag de release illisible")?;
     let feed = feed_url(&tag);
     let get = |file: &str| {
         client
@@ -491,13 +541,18 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
             .and_then(reqwest::blocking::Response::error_for_status)
             .map_err(|e| e.without_url().to_string())
     };
-    let manifest = get(MANIFEST)?.text().map_err(|e| e.to_string())?;
-    let Some((version, asset)) = offer(&manifest, current, target)? else {
+    let manifest = read_capped(get(MANIFEST)?, MAX_MANIFEST)?;
+    if let Some(key) = UPDATE_KEY.filter(|k| !k.trim().is_empty()) {
+        // La signature porte sur les octets reçus, avant toute lecture du contenu
+        verify(&manifest, &read_capped(get(SIGNATURE)?, MAX_MANIFEST)?, key)?;
+    }
+    let Some((version, asset)) = offer(&String::from_utf8_lossy(&manifest), current, tagged, target)? else {
         return Ok(Status::UpToDate);
     };
     let staged = beside(exe, "new");
     // Récupéré à un démarrage précédent et pas installé : c'est toujours le programme du flux
     if file_sha256(&staged).is_some_and(|h| h.eq_ignore_ascii_case(&asset.sha256)) {
+        sync::lock(&sh.expected).clone_from(&asset.sha256);
         return Ok(Status::Ready(version));
     }
     if !matches!(*sync::lock(&sh.status), Status::Ready(_)) {
@@ -510,6 +565,7 @@ fn look(sh: &Shared, current: Version, target: &str, exe: &Path) -> Result<Statu
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|e| e.without_url().to_string())?;
     stage(body, &asset, &staged)?;
+    sync::lock(&sh.expected).clone_from(&asset.sha256);
     Ok(Status::Ready(version))
 }
 
@@ -570,28 +626,33 @@ mod tests {
     #[test]
     fn only_a_newer_version_for_this_platform_is_offered() {
         let m = manifest("0.5.0", "argonis-desktop-linux-x64.gz", HASH, 4);
-        let got = offer(&m, v("0.4.0"), "linux-x64").unwrap().expect("newer");
+        let got = offer(&m, v("0.4.0"), v("0.5.0"), "linux-x64").unwrap().expect("newer");
         assert_eq!((got.0.as_str(), got.1.file.as_str(), got.1.size), ("0.5.0", "argonis-desktop-linux-x64.gz", 4));
         // Une bêta de la même version est derrière sa version publiée ; celle-ci non
-        assert!(offer(&m, v("0.5.0-beta.2"), "linux-x64").unwrap().is_some());
-        assert!(offer(&m, v("0.5.0"), "linux-x64").unwrap().is_none());
-        assert!(offer(&m, v("0.6.0"), "linux-x64").unwrap().is_none());
-        assert!(offer(&m, v("0.4.0"), "windows-x64").unwrap().is_none());
-        assert!(offer("<html>", v("0.4.0"), "linux-x64").is_err());
-        assert!(offer(&manifest("latest", "a.gz", HASH, 4), v("0.4.0"), "linux-x64").is_err());
+        assert!(offer(&m, v("0.5.0-beta.2"), v("0.5.0"), "linux-x64").unwrap().is_some());
+        assert!(offer(&m, v("0.5.0"), v("0.5.0"), "linux-x64").unwrap().is_none());
+        assert!(offer(&m, v("0.6.0"), v("0.5.0"), "linux-x64").unwrap().is_none());
+        assert!(offer(&m, v("0.4.0"), v("0.5.0"), "windows-x64").unwrap().is_none());
+        // Le flux d'une bêta, ou d'une version antérieure, sous le tag d'une autre
+        for tagged in ["0.5.1", "0.5.0-beta.1"] {
+            assert!(offer(&m, v("0.4.0"), v(tagged), "linux-x64").is_err(), "{tagged}");
+        }
+        assert!(offer("<html>", v("0.4.0"), v("0.5.0"), "linux-x64").is_err());
+        assert!(offer(&manifest("latest", "a.gz", HASH, 4), v("0.4.0"), v("0.5.0"), "linux-x64").is_err());
     }
 
     #[test]
     fn a_feed_cannot_point_outside_its_folder() {
         for file in ["../evil.gz", "a/b.gz", "https://example.com/a.gz", "a\\b.gz", "", ".hidden", "a b.gz", "a?x=1"] {
             assert!(
-                offer(&manifest("0.5.0", &file.replace('\\', "\\\\"), HASH, 4), v("0.4.0"), "linux-x64").is_err(),
+                offer(&manifest("0.5.0", &file.replace('\\', "\\\\"), HASH, 4), v("0.4.0"), v("0.5.0"), "linux-x64")
+                    .is_err(),
                 "{file}"
             );
         }
-        assert!(offer(&manifest("0.5.0", "a.gz", "abc", 4), v("0.4.0"), "linux-x64").is_err());
-        assert!(offer(&manifest("0.5.0", "a.gz", HASH, 0), v("0.4.0"), "linux-x64").is_err());
-        assert!(offer(&manifest("0.5.0", "a.gz", HASH, MAX_SIZE + 1), v("0.4.0"), "linux-x64").is_err());
+        assert!(offer(&manifest("0.5.0", "a.gz", "abc", 4), v("0.4.0"), v("0.5.0"), "linux-x64").is_err());
+        assert!(offer(&manifest("0.5.0", "a.gz", HASH, 0), v("0.4.0"), v("0.5.0"), "linux-x64").is_err());
+        assert!(offer(&manifest("0.5.0", "a.gz", HASH, MAX_SIZE + 1), v("0.4.0"), v("0.5.0"), "linux-x64").is_err());
     }
 
     fn gz(bytes: &[u8]) -> Vec<u8> {
@@ -621,7 +682,7 @@ mod tests {
         let cut = gz(b"test");
         for body in [gz(b"tesu"), gz(b"test and more"), gz(b"tes"), cut[..cut.len() - 6].to_vec(), b"test".to_vec()] {
             assert!(stage(&body[..], &good, &to).is_err());
-            assert!(!to.exists() && !beside(&to, "part").exists());
+            assert!(!to.exists() && std::fs::read_dir(&dir).unwrap().count() == 0);
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -647,6 +708,39 @@ mod tests {
         sweep(&exe);
         assert!(!beside(&exe, "old").exists() && !beside(&staged, "part").exists() && exe.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_manifest_signed_by_the_key_passes() {
+        use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair as _};
+        let pair = Ed25519KeyPair::generate().unwrap();
+        let key = hex::encode(pair.public_key().as_ref());
+        let signature = pair.sign(b"flux");
+        verify(b"flux", signature.as_ref(), &key).unwrap();
+        assert!(verify(b"flux!", signature.as_ref(), &key).is_err());
+        assert!(verify(b"flux", b"", &key).is_err());
+        let other = hex::encode(Ed25519KeyPair::generate().unwrap().public_key().as_ref());
+        assert!(verify(b"flux", signature.as_ref(), &other).is_err());
+        assert!(verify(b"flux", signature.as_ref(), "pas une clé").is_err());
+    }
+
+    #[test]
+    fn a_signature_made_by_openssl_is_accepted() {
+        // Signé comme `feed.sh` le fait, avec une clé jetable
+        let key = "4e96c00faca2e8c47a94f422333750383729150fbe76bd4cad008166e51d4900";
+        let signature = hex::decode(concat!(
+            "28490779e59e60a200c70e68608d2f7ee5e0acd108bf38f2a620ee7eaaed860b",
+            "812530d37347ac9bed1d84a8fbc12bbc1a1e477e7332299ec1d86353cad2eb05"
+        ))
+        .unwrap();
+        verify(b"{\"version\":\"0.0.1\",\"assets\":{}}\n", &signature, key).unwrap();
+    }
+
+    #[test]
+    fn an_endless_answer_is_refused() {
+        assert_eq!(read_capped(&b"abcd"[..], 4).unwrap(), b"abcd");
+        assert!(read_capped(&b"abcde"[..], 4).is_err());
+        assert!(read_capped(std::io::repeat(0), 1024).is_err());
     }
 
     #[test]

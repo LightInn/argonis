@@ -182,11 +182,13 @@ version = "0.17.0"
 dependencies = [
  "arboard",
  "argonis-client",
+ "aws-lc-rs",
  "directories",
  "eframe",
  "egui_extras",
  "flate2",
  "gethostname",
+ "hex",
  "image",
  "libc",
  "qrcode",

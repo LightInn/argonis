@@ -1,6 +1,9 @@
 //! Appels HTTP vers l'API de lecture du principal.
 
+use std::io::Read;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use std::time::Instant;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -21,6 +24,20 @@ use crate::tls;
 const USER_AGENT: &str = concat!("argonis-desktop/", env!("CARGO_PKG_VERSION"));
 /// Taille du clair d'un défi, fixée par le contrat.
 const CHALLENGE_LEN: usize = 32;
+/// La plus grande réponse lue. Bien au-delà de 5 000 constats : un serveur qui envoie plus est
+/// défaillant ou hostile, et la mémoire du poste est protégée.
+const MAX_BODY: u64 = 32 * 1024 * 1024;
+
+/// Lit `body` jusqu'au bout, sans jamais garder plus de `max` octets.
+fn read_capped(body: impl Read, max: u64) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    body.take(max.saturating_add(1)).read_to_end(&mut out).map_err(|e| Error::transport(chain(&e)))?;
+    if u64::try_from(out.len()).is_ok_and(|n| n <= max) {
+        Ok(out)
+    } else {
+        Err(Error::transport(format!("réponse de plus de {} Mio : refusée", max / (1024 * 1024))))
+    }
+}
 
 /// Client sans session : appairage, état de l'appareil, ouverture de session.
 #[derive(Clone, Debug)]
@@ -64,7 +81,7 @@ impl Client {
     fn send<T: DeserializeOwned>(req: RequestBuilder) -> Result<T> {
         let resp = req.send().map_err(|e| Error::transport(chain(&e)))?;
         let status = resp.status();
-        let body = resp.bytes().map_err(|e| Error::transport(chain(&e)))?;
+        let body = read_capped(resp, MAX_BODY)?;
         if status.is_success() {
             return serde_json::from_slice(&body).map_err(|e| Error::Decode(e.to_string()));
         }
@@ -179,17 +196,28 @@ pub enum Selection {
     Only(Vec<String>),
 }
 
+/// Après un défi refusé, le temps avant d'en retenter un
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+
+/// Le jeton en cours et son expiration
+struct Session {
+    token: String,
+    /// RFC 3339
+    expires_at: String,
+    /// Le dernier défi refusé
+    failed: Option<Instant>,
+}
+
 /// Session ouverte sur un principal. Le jeton (15 min) est renouvelé tout seul par un
-/// nouveau défi quand le serveur répond 401.
+/// nouveau défi quand le serveur répond 401. Elle se partage entre plusieurs fils : les
+/// lectures partent en parallèle.
 ///
 /// Toutes les méthodes de lecture et d'écriture échouent sur une erreur de transport, une
 /// réponse illisible ou une erreur de l'API (`Error::Api`, avec son code).
 pub struct Connection {
     client: Client,
     profile: Profile,
-    token: String,
-    /// Expiration du jeton, RFC 3339
-    pub expires_at: String,
+    session: Mutex<Session>,
 }
 
 impl std::fmt::Debug for Connection {
@@ -197,9 +225,8 @@ impl std::fmt::Debug for Connection {
         f.debug_struct("Connection")
             .field("client", &self.client)
             .field("profile", &self.profile)
-            .field("token", &"…")
-            .field("expires_at", &self.expires_at)
-            .finish()
+            .field("expires_at", &self.expires_at())
+            .finish_non_exhaustive()
     }
 }
 
@@ -212,7 +239,8 @@ impl Connection {
     pub fn open(profile: &Profile) -> Result<Self> {
         let client = Client::new(&profile.url, &profile.pin)?;
         let s = client.open_session(profile)?;
-        Ok(Self { client, profile: profile.clone(), token: s.token, expires_at: s.expires_at })
+        let session = Mutex::new(Session { token: s.token, expires_at: s.expires_at, failed: None });
+        Ok(Self { client, profile: profile.clone(), session })
     }
 
     /// Le profil de la session.
@@ -221,26 +249,57 @@ impl Connection {
         &self.profile
     }
 
-    fn reauth(&mut self) -> Result<()> {
-        let s = self.client.open_session(&self.profile)?;
-        self.token = s.token;
-        self.expires_at = s.expires_at;
-        Ok(())
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// L'expiration du jeton en cours, RFC 3339.
+    #[must_use]
+    pub fn expires_at(&self) -> String {
+        self.session().expires_at.clone()
+    }
+
+    fn token(&self) -> String {
+        self.session().token.clone()
+    }
+
+    /// Un jeton neuf après le refus de `refused`. Un seul défi même si plusieurs requêtes
+    /// parallèles ont été refusées : les suivantes trouvent le jeton déjà remplacé.
+    /// `None` : un défi vient d'échouer, les requêtes qui attendaient n'en relancent pas un chacune.
+    #[expect(clippy::significant_drop_tightening, reason = "le verrou couvre le défi : un seul à la fois")]
+    fn reauth(&self, refused: &str) -> Result<Option<String>> {
+        let mut session = self.session();
+        if session.token != refused {
+            return Ok(Some(session.token.clone()));
+        }
+        if session.failed.is_some_and(|at| at.elapsed() < RETRY_AFTER) {
+            return Ok(None);
+        }
+        match self.client.open_session(&self.profile) {
+            Ok(s) => {
+                *session = Session { token: s.token, expires_at: s.expires_at, failed: None };
+                Ok(Some(session.token.clone()))
+            }
+            Err(e) => {
+                session.failed = Some(Instant::now());
+                Err(e)
+            }
+        }
     }
 
     /// Envoie la requête avec le jeton, et une seconde fois après un nouveau défi si le serveur
     /// l'a refusé (jeton expiré).
-    fn authed<T: DeserializeOwned>(&mut self, req: impl Fn(&str) -> RequestBuilder) -> Result<T> {
-        match Client::send(req(&self.token)) {
-            Err(Error::Api { code: ApiCode::Unauthorized, .. }) => {
-                self.reauth()?;
-                Client::send(req(&self.token))
+    fn authed<T: DeserializeOwned>(&self, req: impl Fn(&str) -> RequestBuilder) -> Result<T> {
+        let token = self.token();
+        match Client::send(req(&token)) {
+            Err(refused @ Error::Api { code: ApiCode::Unauthorized, .. }) => {
+                self.reauth(&token)?.map_or(Err(refused), |fresh| Client::send(req(&fresh)))
             }
             r => r,
         }
     }
 
-    fn get<T: DeserializeOwned>(&mut self, segments: &[&str], query: &[(&str, String)]) -> Result<T> {
+    fn get<T: DeserializeOwned>(&self, segments: &[&str], query: &[(&str, String)]) -> Result<T> {
         let url = self.client.url(segments)?;
         let http = self.client.http.clone();
         self.authed(|tok| http.get(url.clone()).query(query).bearer_auth(tok))
@@ -251,7 +310,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn get_json(&mut self, segments: &[&str], query: &[(&str, String)]) -> Result<serde_json::Value> {
+    pub fn get_json(&self, segments: &[&str], query: &[(&str, String)]) -> Result<serde_json::Value> {
         self.get(segments, query)
     }
 
@@ -260,7 +319,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn post_json(&mut self, segments: &[&str], body: &serde_json::Value) -> Result<serde_json::Value> {
+    pub fn post_json(&self, segments: &[&str], body: &serde_json::Value) -> Result<serde_json::Value> {
         let url = self.client.url(segments)?;
         let http = self.client.http.clone();
         self.authed(|tok| http.post(url.clone()).json(body).bearer_auth(tok))
@@ -271,7 +330,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn patch_json(&mut self, segments: &[&str], body: &serde_json::Value) -> Result<serde_json::Value> {
+    pub fn patch_json(&self, segments: &[&str], body: &serde_json::Value) -> Result<serde_json::Value> {
         let url = self.client.url(segments)?;
         let http = self.client.http.clone();
         self.authed(|tok| http.patch(url.clone()).json(body).bearer_auth(tok))
@@ -282,7 +341,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn summary(&mut self) -> Result<Summary> {
+    pub fn summary(&self) -> Result<Summary> {
         self.get(&["api", "v1", "summary"], &[])
     }
 
@@ -291,7 +350,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn findings(&mut self, f: &FindingFilter) -> Result<Vec<Finding>> {
+    pub fn findings(&self, f: &FindingFilter) -> Result<Vec<Finding>> {
         let q: Vec<(&str, String)> = f.to_query();
         let r: Findings = self.get(&["api", "v1", "findings"], &q)?;
         Ok(r.findings)
@@ -302,7 +361,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`] ; un serveur plus ancien répond 404.
-    pub fn actions(&mut self) -> Result<Plan> {
+    pub fn actions(&self) -> Result<Plan> {
         self.get(&["api", "v1", "actions"], &[])
     }
 
@@ -311,7 +370,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`] ; un serveur plus ancien répond 404.
-    pub fn history(&mut self, q: &HistoryQuery) -> Result<History> {
+    pub fn history(&self, q: &HistoryQuery) -> Result<History> {
         self.get(&["api", "v1", "history"], &q.to_query())
     }
 
@@ -320,7 +379,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`] ; un serveur plus ancien répond 404.
-    pub fn intrusion(&mut self, closed: bool) -> Result<IntrusionReport> {
+    pub fn intrusion(&self, closed: bool) -> Result<IntrusionReport> {
         let q: Vec<(&str, String)> = if closed { vec![("closed", "1".into())] } else { Vec::new() };
         self.get(&["api", "v1", "intrusion"], &q)
     }
@@ -331,7 +390,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`] ; 409 `stale` si un passage a ajouté un élément.
-    pub fn intrusion_validate(&mut self, node: &str, digest: &str) -> Result<serde_json::Value> {
+    pub fn intrusion_validate(&self, node: &str, digest: &str) -> Result<serde_json::Value> {
         self.post_json(&["api", "v1", "intrusion", "validate"], &serde_json::json!({"node": node, "digest": digest}))
     }
 
@@ -342,7 +401,7 @@ impl Connection {
     ///
     /// Voir [`Connection`] ; 409 `stale` si le lot a changé depuis sa lecture ; un serveur plus
     /// ancien ignore `keys` et refuse le digest (409).
-    pub fn intrusion_validate_lot(&mut self, node: &str, keys: &[String], digest: &str) -> Result<serde_json::Value> {
+    pub fn intrusion_validate_lot(&self, node: &str, keys: &[String], digest: &str) -> Result<serde_json::Value> {
         // Une liste vide validerait toute la liste sur un serveur antérieur : elle ne part pas
         if keys.iter().all(|k| k.trim().is_empty()) {
             return Err(Error::Api {
@@ -370,7 +429,7 @@ impl Connection {
     /// Voir [`Connection`] ; [`Error::Unsupported`] pour un serveur d'avant la v0.20 ; 409 `stale`
     /// si la liste a bougé ; 400 pour une clé absente ou une sélection qui ne laisse rien.
     pub fn intrusion_validate_selection(
-        &mut self,
+        &self,
         node: &str,
         digest: &str,
         selection: &Selection,
@@ -401,7 +460,7 @@ impl Connection {
     ///
     /// Voir [`Connection`] : toute autre réponse (403 d'un accès limité, panne) est remontée ;
     /// une machine vide est refusée sans rien envoyer.
-    pub fn validates_selection(&mut self, node: &str) -> Result<bool> {
+    pub fn validates_selection(&self, node: &str) -> Result<bool> {
         // Sans machine, tout serveur répond 400 (« node est requis ») : la sonde ne dirait rien
         if node.trim().is_empty() {
             return Err(Error::Api {
@@ -424,7 +483,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn intrusion_triage(&mut self, id: i64, status: &str, note: &str) -> Result<serde_json::Value> {
+    pub fn intrusion_triage(&self, id: i64, status: &str, note: &str) -> Result<serde_json::Value> {
         self.post_json(
             &["api", "v1", "intrusion", "triage"],
             &serde_json::json!({"id": id, "status": status, "note": note}),
@@ -437,7 +496,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`] ; 404 `not_found` si le geste n'est plus dans le plan.
-    pub fn decide_action(&mut self, action: &str, status: &str, note: &str, until: &str) -> Result<serde_json::Value> {
+    pub fn decide_action(&self, action: &str, status: &str, note: &str, until: &str) -> Result<serde_json::Value> {
         self.post_json(
             &["api", "v1", "actions", "decision"],
             &serde_json::json!({"action_id": action, "status": status, "note": note, "until": until}),
@@ -449,7 +508,7 @@ impl Connection {
     /// # Errors
     ///
     /// Voir [`Connection`].
-    pub fn vuln(&mut self, id: &str) -> Result<Vuln> {
+    pub fn vuln(&self, id: &str) -> Result<Vuln> {
         self.get(&["api", "v1", "vulns", id], &[])
     }
 
@@ -460,7 +519,7 @@ impl Connection {
     /// Voir [`Connection`].
     pub fn logout(&self) -> Result<()> {
         Client::send_empty(
-            self.client.http.delete(self.client.url(&["api", "v1", "session"])?).bearer_auth(&self.token),
+            self.client.http.delete(self.client.url(&["api", "v1", "session"])?).bearer_auth(self.token()),
         )
     }
 
@@ -474,7 +533,20 @@ impl Connection {
             self.client
                 .http
                 .delete(self.client.url(&["api", "v1", "pair", &self.profile.device_id])?)
-                .bearer_auth(&self.token),
+                .bearer_auth(self.token()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_response_is_never_read_past_its_bound() {
+        assert_eq!(read_capped(&b"abc"[..], 3).unwrap(), b"abc");
+        assert!(matches!(read_capped(&b"abcd"[..], 3), Err(Error::Transport(_))));
+        // Un flux sans fin s'arrête à la borne
+        assert!(read_capped(std::io::repeat(b'x'), 1024).is_err());
     }
 }

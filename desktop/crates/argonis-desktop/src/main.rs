@@ -1,8 +1,10 @@
 //! Argonis Desktop : consulter les synthèses d'un principal Argonis sans passer par le
 //! dashboard web, à travers un lien appairé par QR code et une clé age post-quantique.
 //!
-//! * `app/` : l'état, les travaux de fond, le cadre (rail, palette) et une page par fichier ;
-//! * `ui/` : le design system (jetons, mouvement, composants) ;
+//! * `app/` : l'état, les travaux de fond, le cadre (barre de vues, palette) et l'écran commun ;
+//! * `views/` : chaque vue comme un tableau (colonnes, presets, panneau, gestes) ;
+//! * `table/` : le moteur de filtres, de tri et de dispositions, sans interface ;
+//! * `ui/` : le design system (jetons, mouvement, grille et composants) ;
 //! * `platform/` : mises à jour automatiques et installation sur le poste ;
 //! * `common/` : réglages, version, dates, QR code ;
 //! * `mcp/` : le serveur MCP local (`argonis-desktop mcp`) pour un assistant IA.
@@ -13,7 +15,9 @@ mod app;
 mod common;
 mod mcp;
 mod platform;
+mod table;
 mod ui;
+mod views;
 
 use crate::common::cli;
 use std::path::PathBuf;
@@ -35,8 +39,10 @@ Usage : argonis-desktop [--demo] [--profiles <fichier>]
   --profiles <fichier>   fichier des serveurs appairés (par défaut, dans le dossier
                          de configuration de l'utilisateur)
   --screenshot <png>     (vérification) enregistre une capture de la fenêtre puis quitte
-                         (ARGONIS_PAGE=overview|findings|pair|settings choisit la page,
-                         ARGONIS_SOBER=1 le mode sobre ; avec --demo aussi,
+                         (ARGONIS_PAGE=actions|findings|journal|intrusions|machines|
+                         settings|pair choisit la vue, ARGONIS_OPEN=<rang> ouvre une ligne,
+                         ARGONIS_PALETTE=1 la palette, ARGONIS_FAB=1 le bouton flottant,
+                         ARGONIS_SOBER=1 réduit les animations ; avec --demo aussi,
                          ARGONIS_DEMO_SERVERS=2 ajoute un second serveur, calme,
                          ARGONIS_DEMO_FOLDER=nom en fait un accès limité à ce dossier)
   --install              installe le programme et son raccourci (macOS : ~/Applications/Argonis.app)
@@ -223,9 +229,9 @@ fn main() -> eframe::Result {
 
     let (mut loaded, _salvaged) =
         if quiet { (settings::Settings::default(), false) } else { settings::Settings::load() };
-    // ARGONIS_SOBER=1 impose le mode sobre (poste d'entreprise, captures de vérification)
+    // ARGONIS_SOBER=1 réduit les animations (poste d'entreprise, captures de vérification)
     if std::env::var("ARGONIS_SOBER").is_ok_and(|v| v == "1" || v == "true") {
-        loaded.sober = true;
+        loaded.reduce_motion = true;
     }
     let run = shot.map_or(RunMode::Normal, |path| RunMode::Screenshot {
         path,

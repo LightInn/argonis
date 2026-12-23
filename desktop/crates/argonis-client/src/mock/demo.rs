@@ -759,6 +759,9 @@ fn journal(events: &[HistoryEvent], clock: &Clock, q: &HistoryQuery) -> Vec<Hist
         .collect();
     let off = usize::try_from(q.offset).unwrap_or(usize::MAX).min(out.len());
     out.drain(..off);
+    if q.limit > 0 {
+        out.truncate(usize::try_from(q.limit).unwrap_or(usize::MAX));
+    }
     out
 }
 
@@ -781,7 +784,9 @@ pub(super) fn history(q: &HistoryQuery) -> History {
         median_fix_hours: ages.get(ages.len() / 2).copied().unwrap_or(0.0),
         opened_this_week: 4,
         resolved_all_time: count(ages.len()),
-        more: false,
+        more: q.limit > 0
+            && journal(&events, &clock, &HistoryQuery { limit: 0, ..q.clone() }).len()
+                > usize::try_from(q.limit).unwrap_or(usize::MAX),
         days: (0..30).rev().map(|days| history_day(&events, &clock, days)).collect(),
         events: journal(&events, &clock, q),
         utc_offset_minutes: 0,

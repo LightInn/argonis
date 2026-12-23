@@ -15,12 +15,8 @@ use eframe::egui::{self, Context, Id};
 pub const HOVER: f32 = 0.12;
 /// Quelque chose glisse vers un autre repos (pouce d'un contrôle segmenté, bouton)
 pub const MOVE: f32 = 0.18;
-/// Un contenu arrive ou un bloc s'ouvre
-pub const REVEAL: f32 = 0.22;
 /// Un chiffre monte, une barre se remplit
 pub const DATA: f32 = 0.60;
-/// Délai entre deux blocs qui arrivent l'un après l'autre
-pub const STAGGER: f32 = 0.055;
 /// Un squelette traversé par son reflet
 pub const SHIMMER: f32 = 1.3;
 
@@ -51,14 +47,6 @@ pub fn spring(t: f32) -> f32 {
     x + (1.0 - x) * tail * tail
 }
 
-/// Part d'un parcours faite : 0 à `t0`, 1 dès `t0 + secs`. Pur, donc testable.
-pub fn progress(now: f64, t0: f64, secs: f32) -> f32 {
-    if secs <= 0.0 {
-        return 1.0;
-    }
-    (num::f32_of_f64(now - t0) / secs).clamp(0.0, 1.0)
-}
-
 /// Une valeur qui rejoint `target` en `secs` (survol, barre, chiffre) ; instantanée sans mouvement.
 pub fn ease(ctx: &Context, id: Id, target: f32, secs: f32) -> f32 {
     if !enabled() {
@@ -82,20 +70,6 @@ pub fn restart_page(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(page_clock(ctx), now));
 }
 
-/// Part (0..=1) de l'arrivée du bloc `index` de la page.
-pub fn enter_progress(ctx: &Context, index: usize) -> f32 {
-    if !enabled() {
-        return 1.0;
-    }
-    let t0 = ctx.data(|d| d.get_temp::<f64>(page_clock(ctx))).unwrap_or(f64::NEG_INFINITY);
-    let now = ctx.input(|i| i.time);
-    let t = progress(now, t0 + num::f64_of(index) * f64::from(STAGGER), REVEAL);
-    if t < 1.0 {
-        ctx.request_repaint();
-    }
-    egui::emath::easing::cubic_out(t)
-}
-
 /// Un cycle sans fin (reflet, clignotement), dans 0..1, qui demande lui-même ses images ;
 /// None sans mouvement.
 pub fn cycle(ctx: &Context, secs: f32) -> Option<f32> {
@@ -117,13 +91,5 @@ mod tests {
         assert!((spring(1.0) - 1.0).abs() < f32::EPSILON);
         let peak = (0..=100_u8).map(|i| spring(f32::from(i) / 100.0)).fold(0.0_f32, f32::max);
         assert!(peak > 1.0 && peak < 1.12, "{peak}");
-    }
-
-    #[test]
-    fn progress_is_clamped() {
-        assert!((progress(0.0, 1.0, 0.5) - 0.0).abs() < f32::EPSILON);
-        assert!((progress(1.25, 1.0, 0.5) - 0.5).abs() < f32::EPSILON);
-        assert!((progress(9.0, 1.0, 0.5) - 1.0).abs() < f32::EPSILON);
-        assert!((progress(0.0, 1.0, 0.0) - 1.0).abs() < f32::EPSILON);
     }
 }

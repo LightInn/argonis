@@ -5,7 +5,8 @@ use argonis_client::Profile;
 use argonis_client::model::{DeviceStatus, Summary};
 use eframe::egui::Color32;
 
-use super::ServerView;
+use super::data::ServerData;
+use crate::table::Tone;
 use crate::ui::theme;
 
 /// Ce qu'un serveur demande, du plus pressant au plus calme (l'ordre sert au tri).
@@ -33,26 +34,26 @@ pub enum Need {
 
 impl Need {
     /// Ce que demande le serveur `p`, d'après ce qu'on en a reçu
-    pub fn of(p: &Profile, v: &ServerView) -> Self {
+    pub fn of(p: &Profile, v: &ServerData) -> Self {
         Self::of_view(p.status, v)
     }
 
     /// Ce que demande un serveur dans l'état `status`, d'après sa vue
-    fn of_view(status: DeviceStatus, v: &ServerView) -> Self {
+    fn of_view(status: DeviceStatus, v: &ServerData) -> Self {
         match status {
             DeviceStatus::Pending => return Self::Pending,
             DeviceStatus::Rejected | DeviceStatus::Revoked => return Self::Unreachable,
             DeviceStatus::Approved => {}
         }
         // Un serveur qui ne répond plus le dit, même avec un résumé ancien en mémoire
-        if v.unreachable.is_some() || (v.error.is_some() && v.summary.is_none()) {
+        if v.unreachable.is_some() || (v.error.is_some() && v.summary.data.is_none()) {
             return Self::Unreachable;
         }
-        let Some(s) = &v.summary else { return Self::Unknown };
-        let plan = match (&v.plan, v.plan_unsupported) {
+        let Some(s) = &v.summary.data else { return Self::Unknown };
+        let plan = match (&v.plan.data, v.plan.unsupported()) {
             (Some(p), _) => Plan::Received(p),
             (None, true) => Plan::Unsupported,
-            (None, false) if v.plan_error.is_some() => return Self::PlanFailed,
+            (None, false) if v.plan.error.is_some() => return Self::PlanFailed,
             // Le résumé arrive avant le plan : rien à conclure encore
             (None, false) => return Self::Unknown,
         };
@@ -93,6 +94,18 @@ impl Need {
         }
     }
 
+    /// La teinte du mot dans un tableau
+    pub const fn tone(self) -> Tone {
+        match self {
+            Self::Urgent(_) => Tone::Danger,
+            Self::Outdated(n) if n > 0 => Tone::Danger,
+            Self::Unreachable | Self::PlanFailed | Self::Silent(_) => Tone::High,
+            Self::Outdated(_) | Self::Todo(_) | Self::Pending => Tone::Warn,
+            Self::Unknown => Tone::Muted,
+            Self::Nothing => Tone::Ok,
+        }
+    }
+
     /// En deux ou trois mots, pour un menu : « 2 urgents », « rien à faire »
     pub fn short(self) -> String {
         match self {
@@ -124,27 +137,6 @@ impl Need {
             Self::Nothing => "Rien à faire".into(),
         }
     }
-
-    /// Le serveur attend quelque chose de vous
-    pub const fn asks(self) -> bool {
-        matches!(
-            self,
-            Self::Urgent(_)
-                | Self::Unreachable
-                | Self::PlanFailed
-                | Self::Outdated(_)
-                | Self::Silent(_)
-                | Self::Todo(_)
-                | Self::Pending
-        )
-    }
-
-    /// Presse au point d'être signalé depuis un autre serveur : une urgence, ou un serveur
-    /// qu'on ne peut plus lire
-    pub const fn presses(self) -> bool {
-        matches!(self, Self::Urgent(_) | Self::Unreachable | Self::PlanFailed)
-            || matches!(self, Self::Outdated(n) if n > 0)
-    }
 }
 
 /// Le plan d'un serveur, quand on a sa réponse
@@ -162,6 +154,7 @@ pub const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::data::Resource;
     use argonis_client::model::{Action, Node};
 
     type ApiPlan = argonis_client::model::Plan;
@@ -208,35 +201,37 @@ mod tests {
     #[test]
     fn unreachable_even_with_an_old_summary() {
         // B répondait (résumé et plan « rien à faire » en mémoire), puis tombe
-        let mut v = ServerView { summary: Some(Summary::default()), plan: Some(plan(vec![])), ..Default::default() };
+        let mut v = ServerData {
+            summary: Resource::of(Some(Summary::default())),
+            plan: Resource::of(Some(plan(vec![]))),
+            ..Default::default()
+        };
         assert_eq!(Need::of_view(DeviceStatus::Approved, &v), Need::Nothing);
         v.unreachable = Some("connexion impossible : délai dépassé".into());
         assert_eq!(Need::of_view(DeviceStatus::Approved, &v), Need::Unreachable);
-        assert!(Need::Unreachable.asks());
     }
 
     #[test]
-    fn plan_error_is_shown_and_old_urgent_server_presses() {
-        let mut v = ServerView { summary: Some(Summary::default()), ..Default::default() };
-        v.plan_error = Some("erreur interne du serveur".into());
+    fn a_plan_error_is_shown() {
+        let mut v = ServerData { summary: Resource::of(Some(Summary::default())), ..Default::default() };
+        v.plan.error = Some("erreur interne du serveur".into());
         let n = Need::of_view(DeviceStatus::Approved, &v);
         assert_eq!(n, Need::PlanFailed);
-        assert!(n.asks() && n.presses() && n.color() != theme::MUTED);
-        assert!(Need::Outdated(2).presses() && !Need::Outdated(0).presses() && !Need::Todo(3).presses());
+        assert!(n.color() != theme::MUTED);
     }
 
     #[test]
     fn no_plan_is_never_nothing_to_do() {
         let s = Summary { urgent_relevant: 0, urgent: 0, ..Default::default() };
         // Plan pas encore reçu : rien à conclure
-        let mut v = ServerView { summary: Some(s), ..Default::default() };
+        let mut v = ServerData { summary: Resource::of(Some(s)), ..Default::default() };
         assert_eq!(Need::of_view(DeviceStatus::Approved, &v), Need::Unknown);
         // Serveur trop ancien pour le plan : « à voir », jamais « rien à faire » en vert
-        v.plan_unsupported = true;
+        v.plan.set_unsupported();
         let n = Need::of_view(DeviceStatus::Approved, &v);
         assert_eq!(n, Need::Outdated(0));
-        assert!(n.asks() && n.color() != theme::GREEN);
-        v.summary = Some(Summary { urgent_relevant: 2, ..Default::default() });
+        assert!(n.color() != theme::GREEN);
+        v.summary.data = Some(Summary { urgent_relevant: 2, ..Default::default() });
         assert_eq!(Need::of_view(DeviceStatus::Approved, &v), Need::Outdated(2));
         assert_eq!(Need::Outdated(2).sentence(), "2 failles urgentes");
     }

@@ -178,10 +178,15 @@ impl ProfileStore {
         }
         let body = serde_json::to_vec_pretty(&File { profiles: profiles.to_vec() })
             .map_err(|e| Error::Profile(e.to_string()))?;
-        let tmp = self.path.with_extension("tmp");
+        // Un fichier neuf à chaque écriture : un reste aux droits plus larges, ou un lien posé là,
+        // ne recevrait pas les clés. Le numéro du processus sépare l'application du serveur MCP.
+        // Un arrêt brutal laisse un tel fichier, clés comprises : il ne doit pas rester
+        sweep_temporaries(&self.path);
+        let tmp = self.path.with_extension(format!("tmp{}", std::process::id()));
+        let _ = fs::remove_file(&tmp);
         {
             let mut opts = fs::OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
+            opts.write(true).create_new(true);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::OpenOptionsExt as _;
@@ -234,6 +239,23 @@ impl ProfileStore {
         all.retain(|x| x.device_id != device_id);
         self.save(&all)?;
         Ok(all)
+    }
+}
+
+/// Retire les écritures abandonnées à côté de `path`, assez anciennes pour ne pas être en cours
+fn sweep_temporaries(path: &Path) {
+    let prefix = path.with_extension("tmp");
+    let (Some(dir), Some(prefix)) = (path.parent(), prefix.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() > 60));
+        if old && entry.file_name().to_str().is_some_and(|n| n.starts_with(prefix)) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 

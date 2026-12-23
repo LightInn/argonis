@@ -10,10 +10,13 @@
 //! * un fichier qui n'est plus du JSON laisse place à la copie du dernier bon démarrage
 //!   (`settings.bak.json`) et est lui-même mis de côté (`settings.broken.json`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::table::layout::Prefs;
 
 /// Le dossier de configuration (`~/.config/argonis-desktop`, `%APPDATA%\Argonis\argonis-desktop\config`).
 pub fn dir() -> Option<PathBuf> {
@@ -61,10 +64,10 @@ impl Refresh {
 #[serde(default)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "le fichier de réglages : chaque case à cocher de la page Réglages y est un booléen"
+    reason = "le fichier de réglages : chaque case à cocher de la vue Réglages y est un booléen"
 )]
 pub struct Settings {
-    /// Moins de mouvement : tout montre son état final, seules les couleurs se fondent.
+    /// Moins de mouvement et aucun effet : tout montre son état final.
     pub reduce_motion: bool,
     /// Chercher, télécharger et proposer les nouvelles versions.
     pub auto_update: bool,
@@ -73,13 +76,10 @@ pub struct Settings {
     pub install_asked: bool,
     /// Le serveur ouvert à la fermeture.
     pub last_server: String,
-    /// Le paysage en bandeau de la vue d'ensemble (une lanterne par faille critique).
-    pub landscape: bool,
-    /// Mode sobre : ni paysage, ni animation, ni graphique décoratif, ni dock flottant.
-    /// L'interface devient prévisible et discrète, pour un poste de travail d'entreprise.
-    pub sober: bool,
     /// Une notification du système par geste urgent nouveau (discrète la nuit).
     pub notifications: bool,
+    /// Par tableau : colonnes (ordre, largeur, masquées, épinglées) et presets enregistrés
+    pub tables: BTreeMap<String, Prefs>,
 }
 
 impl Default for Settings {
@@ -90,9 +90,8 @@ impl Default for Settings {
             refresh: Refresh::default(),
             install_asked: false,
             last_server: String::new(),
-            landscape: true,
-            sober: false,
             notifications: true,
+            tables: BTreeMap::new(),
         }
     }
 }
@@ -138,7 +137,12 @@ impl Settings {
                 out = trial;
             }
         }
-        serde_json::from_value(Value::Object(out)).unwrap_or_default()
+        let mut s: Self = serde_json::from_value(Value::Object(out)).unwrap_or_default();
+        // Le mode sobre des versions précédentes : ni animation ni effet
+        if src.get("sober").and_then(Value::as_bool) == Some(true) {
+            s.reduce_motion = true;
+        }
+        s
     }
 
     pub fn save(&self) {

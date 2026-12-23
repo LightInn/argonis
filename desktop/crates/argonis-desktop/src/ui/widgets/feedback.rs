@@ -1,11 +1,10 @@
-//! Toasts et confirmation en place.
+//! Les avis passagers.
 
-use super::{ButtonKind, Color32, Icon, Sense, Vec2, button, egui, motion, stroke, theme};
+use super::{Color32, Icon, Sense, Vec2, egui, motion, stroke, theme};
 use crate::common::num;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
-    Info,
     Success,
     Warn,
     Error,
@@ -14,7 +13,6 @@ pub enum ToastKind {
 impl ToastKind {
     const fn color(self) -> Color32 {
         match self {
-            Self::Info => theme::BLUE,
             Self::Success => theme::PRIMARY,
             Self::Warn => theme::GOLD,
             Self::Error => theme::ROSE,
@@ -104,46 +102,12 @@ fn toast(ui: &mut egui::Ui, (i, t): (usize, &Toast), k: f32) -> bool {
                     ui.painter().circle_filled(dot.center(), 9.0, ink.gamma_multiply(0.16));
                     let icon = if t.kind == ToastKind::Success { Icon::Check } else { Icon::Warning };
                     super::super::icons::paint(ui.painter(), icon, dot.shrink(3.5), ink);
-                    ui.add(egui::Label::new(theme::T_13.rich(&t.text, theme::TEXT)).wrap());
+                    // Un avis peut citer le serveur
+                    let said = crate::common::text::line(&t.text);
+                    ui.add(egui::Label::new(theme::T_13.rich(said, theme::TEXT)).wrap());
                 });
             });
         ui.interact(frame.response.rect, ui.scope_id().with(("toast", i)), Sense::click()).clicked()
     })
     .inner
-}
-
-/// Une action destructrice en deux temps, sur place : un bouton rouge ; une fois cliqué, « Sûr ? »
-/// + confirmer + annuler pendant 5 s. Renvoie vrai à la confirmation.
-pub fn confirm_inline(
-    ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    label: &str,
-    confirm: &str,
-) -> bool {
-    const ARMED_FOR: f64 = 5.0;
-    let id = ui.scope_id().with(("confirm_inline", id_salt));
-    let now = ui.input(|i| i.time);
-    let armed: Option<f64> = ui.data(|d| d.get_temp(id));
-    if armed.as_ref().is_none_or(|t| now - t >= ARMED_FOR) {
-        if button(ui, label, ButtonKind::Danger).clicked() {
-            ui.data_mut(|d| d.insert_temp(id, now));
-        }
-        false
-    } else {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-        let mut done = false;
-        ui.horizontal(|ui| {
-            ui.label(theme::T_XS.rich("Sûr ?", theme::SUB));
-            if button(ui, confirm, ButtonKind::Danger).clicked() {
-                done = true;
-            }
-            if button(ui, "Annuler", ButtonKind::Ghost).clicked() {
-                ui.data_mut(|d| d.remove::<f64>(id));
-            }
-        });
-        if done {
-            ui.data_mut(|d| d.remove::<f64>(id));
-        }
-        done
-    }
 }

@@ -8,6 +8,8 @@
 
 use std::process::{Command, Stdio};
 
+use crate::common::{text, time};
+
 /// Une notification : un titre court, le geste en une ligne.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -19,7 +21,10 @@ pub struct Note {
 
 /// Affiche la notification sans bloquer ; `on_click` est appelé si l'on clique dessus (là où le
 /// système le permet).
-pub fn send(note: Note, on_click: impl FnOnce() + Send + 'static) {
+pub fn send(note: &Note, on_click: impl FnOnce() + Send + 'static) {
+    // Le titre et le texte viennent du serveur : une ligne chacun, sans caractère de contrôle
+    let clean = |s: &str| text::line(s).into_owned();
+    let note = Note { title: clean(&note.title), body: clean(&note.body), quiet: note.quiet };
     std::thread::spawn(move || {
         if show(&note) {
             on_click();
@@ -69,15 +74,22 @@ fn linux_args(note: &Note, click: bool) -> Vec<String> {
         a.push("--action=default=Voir le geste".into());
         a.push("--wait".into());
     }
+    // Après `--`, un titre qui commence par un tiret reste un titre et non une option ; le texte
+    // est lu comme du balisage par la plupart des bureaux, il est donc échappé
+    a.push("--".into());
     a.push(note.title.clone());
-    a.push(note.body.clone());
+    a.push(markup_free(&note.body));
     a
 }
 
-/// La nuit, entre 22 h et 7 h, heure du poste (celle du ciel du paysage).
+#[cfg_attr(not(any(target_os = "linux", test)), expect(dead_code, reason = "notify-send n'existe que sous Linux"))]
+fn markup_free(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// La nuit, entre 22 h et 7 h, heure du poste.
 pub fn night() -> bool {
-    let h = crate::ui::landscape::local_hour();
-    !(7.0..22.0).contains(&h)
+    !(7..22).contains(&time::local_hour())
 }
 
 #[cfg(test)]
@@ -96,5 +108,12 @@ mod tests {
         assert_eq!(a[a.len() - 2..], ["Argonis · Prod".to_owned(), "Reconstruire l'image de API".to_owned()]);
         let day = linux_args(&Note { quiet: false, ..note }, false);
         assert!(!day.iter().any(|x| x.contains("urgency") || x.contains("wait") || x.contains("action")));
+    }
+
+    #[test]
+    fn server_text_is_never_an_option_nor_markup() {
+        let note = Note { title: "--icon=/etc/passwd".into(), body: "<a href=x>clic</a> & co".into(), quiet: false };
+        let a = linux_args(&note, false);
+        assert_eq!(a[a.len() - 3..], ["--", "--icon=/etc/passwd", "&lt;a href=x&gt;clic&lt;/a&gt; &amp; co"]);
     }
 }

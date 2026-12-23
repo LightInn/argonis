@@ -1,20 +1,20 @@
 //! Le design system d'Argonis Desktop : le thème **Atlas**, en sombre. La description complète
-//! (principes, metasquares, paysage, composants) est dans `desktop/docs/theme-atlas.md` ; ce
+//! (principes, grille, metasquares, états) est dans `desktop/docs/theme-atlas.md` ; ce
 //! fichier en porte les jetons, et les pages ne prennent leurs couleurs qu'ici.
 //!
 //! * Échelle d'espacement : 4 / 8 / 12 / 16 / 24 / 32 (`S1`…`S6`). Les cartes sont séparées de
-//!   `GAP`, les pages gardent `GUTTER` de chaque côté et ne dépassent jamais `CONTENT_MAX`.
+//!   `GAP`, les pages gardent `GUTTER` de chaque côté.
 //! * Rayons : `R_SM` (pastilles), `R_MD` (boutons, champs), `R_LG` (cartes). Les metasquares
 //!   (`ui::meta`) n'en ont jamais.
 //! * Typographie : Geist pour tout le texte et les chiffres, Geist Mono pour les identifiants,
-//!   les coordonnées, les versions et les sur-titres.
+//!   les versions et les sur-titres.
 //! * Couleur : des gris chauds presque noirs, l'outremer `PRIMARY` pour la sélection et le focus,
 //!   les couleurs de gravité réservées à la gravité.
 //!
 //! Polices : Geist et Geist Mono, SIL Open Font License, dans `assets/fonts`.
 
 use crate::common::num;
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Rect, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Rect, RichText, Stroke};
 
 // ---- Échelle d'espacement
 pub const S1: f32 = 4.0;
@@ -22,33 +22,12 @@ pub const S2: f32 = 8.0;
 pub const S3: f32 = 12.0;
 pub const S4: f32 = 16.0;
 pub const S5: f32 = 24.0;
-pub const S6: f32 = 32.0;
-/// Écart entre deux cartes, dans les deux sens
-pub const GAP: f32 = 16.0;
-/// Écart entre deux contrôles d'un même groupe
-pub const GAP_CTRL: f32 = 8.0;
-/// Place gardée de chaque côté d'une page
-pub const GUTTER: f32 = 40.0;
-/// Une page ne dépasse jamais cette largeur : elle est centrée dans une fenêtre plus large
-pub const CONTENT_MAX: f32 = 1320.0;
-/// Marge intérieure d'une carte
-pub const CARD_PAD: f32 = 20.0;
 
 // ---- Hauteurs
 /// Actions dans une ligne dense
 pub const CONTROL_SM: f32 = 28.0;
 /// Chaque contrôle d'une barre d'outils ou d'un formulaire
 pub const CONTROL_H: f32 = 34.0;
-/// Le contrôle principal d'une page (recherche, onglets)
-pub const CONTROL_LG: f32 = 40.0;
-/// Pastilles non interactives
-pub const CHIP_H: f32 = 22.0;
-/// Ligne de tableau
-pub const TABLE_ROW_H: f32 = 44.0;
-/// En-tête de tableau
-pub const TABLE_HEAD_H: f32 = 34.0;
-/// Ligne du rail de navigation
-pub const NAV_ROW_H: f32 = 36.0;
 
 // ---- Rayons
 pub const R_XS: u8 = 2;
@@ -62,7 +41,6 @@ pub const fn r(v: u8) -> CornerRadius {
 
 // ---- Surfaces
 pub const BG: Color32 = Color32::from_rgb(0x07, 0x0a, 0x12);
-pub const NAV: Color32 = Color32::from_rgb(0x0e, 0x13, 0x20);
 /// Fond d'une carte
 pub const PANEL: Color32 = Color32::from_rgb(0x11, 0x15, 0x1e);
 /// Surface en creux dans une carte (tuiles, pistes)
@@ -76,8 +54,6 @@ pub const FIELD: Color32 = Color32::from_rgb(0x15, 0x1b, 0x2b);
 pub const HOVER_ROW: Color32 = Color32::from_rgb(0x15, 0x1a, 0x27);
 pub const HOVER_CTRL: Color32 = Color32::from_rgb(0x1f, 0x26, 0x38);
 pub const DIVIDE: Color32 = Color32::from_rgb(0x1f, 0x26, 0x38);
-/// Ombre tramée des metasquares
-pub const SHADOW: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 /// Menus, infobulles, toasts : un cran plus clair que la carte dessous
 pub const POPUP: Color32 = CARD;
 
@@ -93,10 +69,8 @@ pub const DISABLED_TEXT: Color32 = Color32::from_rgb(0x63, 0x6a, 0x80);
 // ---- Accents
 /// Bleu nuit : interactif, sélectionné, l'action principale, focus
 pub const PRIMARY: Color32 = Color32::from_rgb(0x7c, 0x89, 0xff);
-pub const PRIMARY_SOFT: Color32 = Color32::from_rgb(0xa3, 0xac, 0xff);
 /// Texte et icônes sur un fond bleu
 pub const ON_PRIMARY: Color32 = Color32::from_rgb(0x07, 0x0a, 0x12);
-pub const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x5f, 0x6c, 0xe8);
 /// Rouge : grave, critique, échec
 pub const ROSE: Color32 = Color32::from_rgb(0xff, 0x6b, 0x5e);
 pub const ROSE_SOFT: Color32 = Color32::from_rgb(0xff, 0xa3, 0x9a);
@@ -109,91 +83,18 @@ pub const BLUE: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x8f);
 /// Vert : corrigé, en ligne (le même vert que la gravité basse, une seule rampe)
 pub const GREEN: Color32 = Color32::from_rgb(0x7f, 0xb0, 0x8f);
 
-/// Sauge, pierre (rangée, inconnue), lanterne, case de carte sans faille pertinente
+/// Sauge et piste vide (fond des jauges et des squelettes)
 pub const SAGE: Color32 = BLUE;
-pub const STONE: Color32 = Color32::from_rgb(0x3a, 0x42, 0x56);
-pub const LANTERN: Color32 = Color32::from_rgb(0xf3, 0xc1, 0x5a);
 pub const TILE: Color32 = Color32::from_rgb(0x1c, 0x23, 0x33);
 /// Texte sur un bouton principal (fond `TEXT`)
 pub const ON_TEXT: Color32 = BG;
 
-pub const POSITIVE: Color32 = GREEN;
-pub const NEGATIVE: Color32 = ROSE;
-pub const WARNING: Color32 = GOLD;
-
-// ---- Cases de la carte : la rampe éteinte, pour que le rouge critique reste la seule couleur vive
-pub const MAP_RANG: Color32 = Color32::from_rgb(0x1c, 0x23, 0x33);
-pub const MAP_BASSE: Color32 = Color32::from_rgb(0x2a, 0x44, 0x37);
-pub const MAP_MOY: Color32 = Color32::from_rgb(0x6b, 0x5a, 0x2c);
-pub const MAP_HAUTE: Color32 = Color32::from_rgb(0x8a, 0x52, 0x32);
-pub const MAP_CRIT: Color32 = ROSE;
-
-/// La case de carte d'une gravité : la rampe éteinte
-pub fn map_cell(s: &str) -> Color32 {
-    match s {
-        "CRITICAL" => MAP_CRIT,
-        "HIGH" => MAP_HAUTE,
-        "MEDIUM" => MAP_MOY,
-        "LOW" => MAP_BASSE,
-        _ => MAP_RANG,
-    }
-}
-
-// ---- Le dock en verre (la seule surface avec une ombre)
-pub const DOCK: Color32 = Color32::from_rgba_premultiplied(15, 19, 31, 214);
-pub const DOCK_LINE: Color32 = Color32::from_rgb(0x2a, 0x32, 0x46);
-/// L'onglet actif du dock : un aplat clair, le texte en nuit
-pub const DOCK_ON: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
-/// Bouton principal clair et bouton lanterne (docs/design/atlas.md, Boutons)
-pub const BTN_LIGHT: Color32 = Color32::from_rgb(0xe8, 0xea, 0xf0);
-pub const ON_BTN_LIGHT: Color32 = Color32::from_rgb(0x0b, 0x0e, 0x14);
-pub const ON_LANTERN: Color32 = Color32::from_rgb(0x1a, 0x16, 0x08);
+// ---- L'ombre des surfaces qui flottent
 
 pub const SHADOW_LG: egui::epaint::Shadow =
     egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_rgba_premultiplied(2, 2, 3, 128) };
 
 // ---- Gravités et priorités (le vocabulaire d'Argonis)
-
-/// Couleur d'une gravité (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`).
-pub fn severity(s: &str) -> Color32 {
-    match s {
-        "CRITICAL" => ROSE,
-        "HIGH" => ORANGE,
-        "MEDIUM" => GOLD,
-        "LOW" => SAGE,
-        _ => SUB,
-    }
-}
-
-/// Couleur d'un niveau de priorité (`urgent`, `haute`, `moyenne`).
-pub fn priority(level: &str) -> Color32 {
-    match level {
-        "urgent" => ROSE,
-        "haute" => ORANGE,
-        "moyenne" => GOLD,
-        _ => SUB,
-    }
-}
-
-pub fn severity_label(s: &str) -> &'static str {
-    match s {
-        "CRITICAL" => "Critique",
-        "HIGH" => "Élevée",
-        "MEDIUM" => "Moyenne",
-        "LOW" => "Faible",
-        _ => "Inconnue",
-    }
-}
-
-pub fn severity_plural(s: &str) -> &'static str {
-    match s {
-        "CRITICAL" => "Critiques",
-        "HIGH" => "Élevées",
-        "MEDIUM" => "Moyennes",
-        "LOW" => "Faibles",
-        _ => "Inconnues",
-    }
-}
 
 // ---- Typographie
 
@@ -259,24 +160,16 @@ impl Type {
 
 /// 11/16 Geist Mono capitales +0.8 : sur-titres, têtes de colonne
 pub const T_2XS: Type = Type::text(11.0, 16.0, false).mono().caps(0.8);
-/// 11/16 : légendes d'axe
-pub const T_AXIS: Type = Type::text(11.0, 16.0, false);
 /// 12/16 : sous-valeurs, légendes, pastilles
 pub const T_XS: Type = Type::text(12.0, 16.0, false);
 /// 13/20 : boutons, onglets
 pub const T_13: Type = Type::text(13.0, 20.0, false);
-/// 12/16 Geist Mono capitales +0.8 : titres de carte
-pub const T_CARD_HEAD: Type = Type::text(12.0, 16.0, false).mono().caps(0.8);
 /// 14/20 : corps, cellules de tableau
 pub const T_SM: Type = Type::text(14.0, 20.0, false);
 /// 16/24 `SemiBold` : titres de bande
 pub const T_BASE: Type = Type::text(16.0, 24.0, true);
-/// 14/20 : chaque cellule chiffrée
-pub const F_SM: Type = Type::fig(14.0, 20.0);
 /// 20/28 : grands chiffres
 pub const F_MD: Type = Type::fig(20.0, 28.0);
-/// 30/36 : titres de page
-pub const F_LG: Type = Type { tracking: -0.5, ..Type::fig(30.0, 36.0) };
 /// 34/40 : le chiffre vedette d'une page
 pub const F_XL: Type = Type { tracking: -0.8, ..Type::fig(34.0, 40.0) };
 /// 13/20 Geist Mono : identifiants, versions, coordonnées
@@ -304,11 +197,6 @@ pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let m = |x: u8, y: u8| num::u8_of((f32::from(x) + (f32::from(y) - f32::from(x)) * t).round());
     Color32::from_rgba_unmultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
-}
-
-/// Teinte turquoise derrière un contrôle ou une ligne sélectionnés
-pub fn selected_fill() -> Color32 {
-    PRIMARY.gamma_multiply(0.11)
 }
 
 /// Bordure turquoise d'un contrôle ou d'une carte sélectionnés
@@ -467,9 +355,4 @@ fn text_and_spacing(style: &mut egui::Style) {
     style.text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(13.0));
     style.text_styles.insert(egui::TextStyle::Heading, display_font(24.0));
     style.visuals.text_cursor.stroke = Stroke::new(1.5, PRIMARY);
-}
-
-/// Deux dimensions à partir d'un côté
-pub const fn square(s: f32) -> Vec2 {
-    Vec2::splat(s)
 }

@@ -265,10 +265,17 @@ fn findings(st: &State, ctx: &Ctx<'_>) -> Reply {
     let mut out: Vec<Finding> =
         st.vulns.iter().flat_map(|v| v.findings.iter()).filter(|f| finding_matches(f, ctx)).cloned().collect();
     out.sort_by(|a, b| b.priority.cmp(&a.priority).then(sev_rank(&a.severity).cmp(&sev_rank(&b.severity))));
-    if let Ok(n) = ctx.param("limit").parse::<usize>() {
+    page(&mut out, ctx.param("offset"), ctx.param("limit"));
+    (200, json!(Findings { findings: out }))
+}
+
+/// La page demandée : `offset` éléments sautés, puis `limit` gardés
+fn page<T>(out: &mut Vec<T>, offset: &str, limit: &str) {
+    let skip = offset.parse::<usize>().unwrap_or(0).min(out.len());
+    out.drain(..skip);
+    if let Ok(n) = limit.parse::<usize>() {
         out.truncate(n);
     }
-    (200, json!(Findings { findings: out }))
 }
 
 fn sev_rank(s: &str) -> usize {
@@ -452,6 +459,7 @@ fn history(ctx: &Ctx<'_>) -> Reply {
         noise: ctx.param("noise") == "1",
         target: ctx.param("target").to_owned(),
         offset: ctx.param("offset").parse().unwrap_or(0),
+        limit: ctx.param("limit").parse().unwrap_or(0),
     };
     if !["", "resolved", "new", "triage"].contains(&hq.kind.as_str()) {
         return err(400, "invalid_request", "genre inconnu (resolved, new, triage)");

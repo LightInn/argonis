@@ -29,8 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     store.upsert(&profile)?;
-    let mut conn = Connection::open(&profile)?;
-    writeln!(out, "session ouverte, expire à {}", conn.expires_at)?;
+    let conn = Connection::open(&profile)?;
+    writeln!(out, "session ouverte, expire à {}", conn.expires_at())?;
     let summary = conn.summary()?;
     writeln!(out, "{}", serde_json::to_string_pretty(&summary)?)?;
     let findings = conn.findings(&FindingFilter { limit: 5, ..Default::default() })?;

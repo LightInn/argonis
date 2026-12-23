@@ -1,34 +1,109 @@
-//! Appairer un serveur : récupérer le QR code (capture, image ou lien), nommer ce poste.
+//! Appairer un serveur, et ce qu'on voit d'un serveur qui n'est pas (encore) lisible : en
+//! attente de confirmation, refusé ou révoqué.
 
-use crate::common::num;
+use argonis_client::Profile;
+use argonis_client::model::DeviceStatus;
+use argonis_client::pairing::format_verification;
 use eframe::egui;
 
-use crate::app::App;
+use super::App;
+use crate::common::num;
 use crate::ui::icons::Icon;
 use crate::ui::meta::{self, Opts, Shadow, Sq};
 use crate::ui::widgets::{self as w, ButtonKind};
-use crate::ui::{motion, theme};
+use crate::ui::{motion, states, theme};
+
+/// Une colonne centrée, défilante, à la largeur d'un formulaire
+fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.add_space(theme::S5);
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(640.0_f32.min(ui.available_width() - 40.0));
+            add(ui);
+        });
+        ui.add_space(theme::S5);
+    });
+}
+
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::same(18)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+}
+
+fn heading(ui: &mut egui::Ui, title: &str, sub: &str) {
+    ui.label(theme::F_MD.rich(title, theme::TEXT));
+    ui.label(theme::T_XS.rich(sub, theme::SUB));
+    ui.add_space(theme::S4);
+}
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    w::page(ui, |ui| {
-        w::enter_block(ui, 0, |ui| {
-            w::page_header(
-                ui,
-                "Nouveau serveur",
-                "Appairer un serveur",
-                "Dans le dashboard du principal : « Appairer un appareil », ou `sudo argonis device pair`.",
-                |_| {},
-            );
-        });
+    column(ui, |ui| {
+        heading(
+            ui,
+            "Appairer un serveur",
+            "Dans le dashboard du principal : « Appairer un appareil », ou `sudo argonis device pair`.",
+        );
+        card(ui, |ui| fusion(app, ui));
+        ui.add_space(theme::S3);
+        card(ui, |ui| form(app, ui));
+        ui.add_space(theme::S3);
+        security_note(ui);
+    });
+}
+
+/// Rend l'identifiant du serveur ouvert quand on peut le lire. Sinon peint l'état qui en tient
+/// lieu et rend `None`.
+pub fn gate(app: &mut App, ui: &mut egui::Ui) -> Option<String> {
+    let Some(p) = app.current.clone().and_then(|id| app.profile(&id).cloned()) else {
+        let empty = ("Aucun serveur", "Appairez un principal Argonis pour consulter ses failles.");
+        if states::empty(ui, Icon::Server, empty, &["Appairer un serveur"]).is_some() {
+            app.pairing = true;
+        }
+        return None;
+    };
+    match p.status {
+        DeviceStatus::Pending => {
+            column(ui, |ui| pending(ui, &p));
+            None
+        }
+        DeviceStatus::Rejected | DeviceStatus::Revoked => {
+            refused(app, ui, &p);
+            None
+        }
+        DeviceStatus::Approved => Some(p.device_id),
+    }
+}
+
+fn pending(ui: &mut egui::Ui, p: &Profile) {
+    heading(ui, "Confirmez ce poste dans le dashboard", &format!("{} · {}", p.label(), p.url));
+    card(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.set_max_width(680.0);
-            w::enter_block(ui, 1, |ui| w::card(ui, |ui| fusion(app, ui)));
-            ui.add_space(theme::S3);
-            w::enter_block(ui, 2, |ui| w::card(ui, |ui| form(app, ui)));
-            ui.add_space(theme::S3);
-            w::enter_block(ui, 3, security_note);
+            ui.label(theme::T_SM.rich("Même code ? Confirmez. Sinon, refusez.", theme::SUB)).on_hover_text(
+                "Un code différent veut dire que quelqu'un s'est interposé entre ce poste et le serveur.",
+            );
+            ui.add_space(theme::S4);
+            egui::Frame::new().fill(theme::INSET).inner_margin(egui::Margin::symmetric(32, 16)).show(ui, |ui| {
+                ui.label(theme::F_XL.rich(format_verification(&p.verification), theme::PRIMARY));
+            });
+            ui.add_space(theme::S4);
+            ui.label(theme::T_13.rich("En attente de confirmation…", theme::SUB2))
+                .on_hover_text(format!("Ce poste s'appelle « {} » dans le dashboard", p.device_name));
         });
     });
+}
+
+fn refused(app: &mut App, ui: &mut egui::Ui, p: &Profile) {
+    let title =
+        if p.status == DeviceStatus::Rejected { "L'appairage a été refusé" } else { "Ce poste a été révoqué" };
+    let hint = format!("{} n'accepte plus la clé de ce poste.", p.label());
+    // Un seul geste : oublier ce serveur et repartir sur l'appairage
+    match states::empty(ui, Icon::Warning, (title, &hint), &["Appairer à nouveau", "Oublier ce serveur"]) {
+        Some(0) => app.pair_again(&p.device_id),
+        Some(_) => app.forget(&p.device_id),
+        None => {}
+    }
 }
 
 fn step(ui: &mut egui::Ui, n: u32, title: &str) {
@@ -76,7 +151,7 @@ fn fusion(app: &App, ui: &mut egui::Ui) {
     p.text(
         area.min + egui::vec2(b.center().x, b.bottom() + 26.0),
         egui::Align2::CENTER_CENTER,
-        link.as_ref().map_or_else(|| "SERVEUR".to_owned(), |l| l.name.to_uppercase()),
+        link.as_ref().map_or_else(|| "SERVEUR".to_owned(), |l| crate::common::text::line(&l.name).to_uppercase()),
         theme::T_2XS.font(),
         theme::SUB,
     );
@@ -128,17 +203,26 @@ pub fn identicon(p: &egui::Painter, rect: egui::Rect, hex: &str) {
 }
 
 /// Ce que dit le lien collé : l'instance, son adresse et l'empreinte de son certificat
+fn key_value(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(90.0, 16.0), egui::Sense::hover());
+        let g = w::galley(ui, theme::T_XS, name, theme::SUB, 90.0);
+        ui.painter().galley(egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0), g, theme::SUB);
+        add(ui);
+    });
+}
+
 fn link_preview(ui: &mut egui::Ui, l: &argonis_client::PairingLink) {
     ui.add_space(theme::S3);
-    w::inset_box(ui, egui::Margin::same(14), theme::R_MD, |ui| {
+    egui::Frame::new().fill(theme::INSET).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        w::key_value(ui, "Instance", |ui| {
-            ui.label(theme::T_SM.strong().rich(&l.name, theme::TEXT));
+        key_value(ui, "Instance", |ui| {
+            ui.label(theme::T_SM.strong().rich(crate::common::text::line(&l.name), theme::TEXT));
         });
-        w::key_value(ui, "Adresse", |ui| {
+        key_value(ui, "Adresse", |ui| {
             ui.label(theme::T_XS.mono().rich(l.url.as_str(), theme::SUB2));
         });
-        w::key_value(ui, "Empreinte", |ui| {
+        key_value(ui, "Empreinte", |ui| {
             ui.label(theme::T_XS.mono().rich(
                 format!("{}…{}", l.pin.get(..16).unwrap_or_default(), l.pin.get(48..).unwrap_or_default()),
                 theme::SUB2,
@@ -156,7 +240,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
             .on_hover_text("Capture d'écran : Impr. écran, ou Win+Maj+S sous Windows.");
         ui.add_space(theme::S2);
         let busy = app.pair.decoding || app.pair.busy;
-        w::toolbar(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
             if w::button_ex(ui, Some(Icon::Image), "Coller une capture ou le lien", ButtonKind::Secondary, !busy)
                 .clicked()
             {
@@ -166,7 +250,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                 app.open_qr_image();
             }
             if app.pair.decoding {
-                w::loading(ui, "Lecture du QR code…");
+                ui.label(theme::T_13.rich("Lecture du QR code…", theme::SUB2));
             }
         });
         ui.add_space(theme::S3);
@@ -193,7 +277,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
         if let Some(e) = app.pair.error.clone() {
             ui.add_space(theme::S3);
             // Le détail technique, pour qui veut chercher plus loin
-            let r = ui.scope(|ui| w::error_banner(ui, &e, None)).response;
+            let r = ui.scope(|ui| states::banner(ui, crate::table::Tone::Danger, &e, None)).response;
             if let Some(d) = &app.pair.detail {
                 r.on_hover_text(d);
             }
@@ -206,7 +290,7 @@ fn form(app: &mut App, ui: &mut egui::Ui) {
                 app.start_pairing();
             }
             if app.pair.busy {
-                w::loading(ui, "Génération de la clé et envoi…");
+                ui.label(theme::T_13.rich("Génération de la clé et envoi…", theme::SUB2));
             }
         });
     });

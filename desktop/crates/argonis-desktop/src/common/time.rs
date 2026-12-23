@@ -37,11 +37,53 @@ pub fn parse(s: &str) -> Option<SystemTime> {
     Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).ok()?))
 }
 
-/// Jours entiers écoulés depuis `s` (0 si la date est illisible ou dans le futur)
-pub fn days_since(s: &str) -> u32 {
-    parse(s)
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .map_or(0, |d| u32::try_from(d.as_secs() / 86_400).unwrap_or(u32::MAX))
+/// Les secondes depuis 1970 d'une date RFC 3339
+pub fn secs(s: &str) -> Option<i64> {
+    let t = parse(s)?;
+    i64::try_from(t.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()
+}
+
+/// L'heure présente, en secondes depuis 1970
+pub fn now_secs() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
+}
+
+/// L'heure locale, de 0 à 23
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "la libc est la seule source du fuseau local sans dépendance de plus")]
+pub fn local_hour() -> u32 {
+    // SAFETY: `time` accepte un pointeur nul et ne fait que lire l'horloge.
+    let t = unsafe { libc::time(std::ptr::null_mut()) };
+    // SAFETY: `tm` n'a que des champs entiers et pointeurs, valides une fois mis à zéro.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `localtime_r` remplit la structure fournie et ne garde aucun pointeur.
+    if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
+        return utc_hour();
+    }
+    u32::try_from(tm.tm_hour).unwrap_or(0)
+}
+
+/// L'heure locale, de 0 à 23
+#[cfg(windows)]
+#[expect(unsafe_code, reason = "GetLocalTime est la seule source du fuseau local sans dépendance de plus")]
+pub fn local_hour() -> u32 {
+    // SAFETY: `GetLocalTime` remplit la structure fournie.
+    let st = unsafe {
+        let mut st: windows_sys::Win32::Foundation::SYSTEMTIME = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut st);
+        st
+    };
+    u32::from(st.wHour)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn local_hour() -> u32 {
+    utc_hour()
+}
+
+#[cfg(not(windows))]
+fn utc_hour() -> u32 {
+    u32::try_from(now_secs().rem_euclid(86_400) / 3600).unwrap_or(0)
 }
 
 /// "à l'instant", "il y a 5 min", "il y a 3 h", "il y a 2 j".

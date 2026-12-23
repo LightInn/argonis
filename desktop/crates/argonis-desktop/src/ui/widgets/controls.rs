@@ -1,6 +1,6 @@
-//! Boutons, contrôles segmentés, pastilles à cocher, interrupteurs, champs.
+//! Les boutons et les champs.
 
-use super::{Color32, Icon, Rect, Sense, Vec2, egui, galley, gel, hand, hover_t, motion, text_width, theme};
+use super::{Color32, Icon, Rect, Sense, Vec2, egui, galley, gel, hand, hover_t, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
@@ -67,10 +67,6 @@ pub fn button(ui: &mut egui::Ui, text: &str, kind: ButtonKind) -> egui::Response
     button_ex(ui, None, text, kind, true)
 }
 
-pub fn icon_button_text(ui: &mut egui::Ui, icon: Icon, text: &str, kind: ButtonKind) -> egui::Response {
-    button_ex(ui, Some(icon), text, kind, true)
-}
-
 /// Un bouton carré, une icône seule, avec son infobulle.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(theme::CONTROL_SM + 2.0), Sense::click());
@@ -93,138 +89,19 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     resp.on_hover_text(tip)
 }
 
-/// Une pastille à cocher (filtre) : teinte turquoise quand elle est active.
-pub fn pill(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
-    let ty = theme::T_13;
-    let g = galley(ui, ty, text, Color32::WHITE, f32::INFINITY);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 26.0, theme::CONTROL_H), Sense::click());
-    if ui.is_rect_visible(rect) {
-        let t = hover_t(ui, resp.id, resp.hovered());
-        let s = ui.ctx().animate_bool_with_time(
-            resp.id.with("sel"),
-            selected,
-            if motion::enabled() { motion::HOVER } else { 0.0 },
-        );
-        let fill = theme::lerp(
-            theme::lerp(theme::PANEL, theme::CARD_HI, t),
-            theme::lerp(theme::PANEL, theme::PRIMARY, 0.22),
-            s,
-        );
-        let ink = theme::lerp(theme::lerp(theme::SUB2, theme::TEXT, t), theme::TEXT, s);
-        gel::surface(ui, rect, gel::Style::Raised, (4.0, fill), t.max(s * 0.6));
-        let g = galley(ui, ty, text, ink, f32::INFINITY);
-        ui.painter().galley(egui::pos2(rect.left() + 13.0, rect.center().y - g.size().y / 2.0), g, ink);
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), rect, 18);
-        }
-    }
-    hand(ui, &resp);
-    resp
-}
-
-/// Un contrôle segmenté dont le pouce glisse d'un choix à l'autre. Renvoie le choix cliqué.
-pub fn segmented(
-    ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    labels: &[&str],
-    current: usize,
-) -> Option<usize> {
-    let id = ui.scope_id().with(("segmented", id_salt));
-    let ty = theme::T_13.strong();
-    let widths: Vec<f32> = labels.iter().map(|l| text_width(ui, ty, l) + 28.0).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 8.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, theme::CONTROL_H), Sense::hover());
-    let mut clicked = None;
-    if !ui.is_rect_visible(rect) {
-        return None;
-    }
-    gel::surface(ui, rect, gel::Style::Inset, (4.0, theme::INSET), 0.0);
-    // Position du pouce, animée
-    let mut x = rect.left() + 4.0;
-    let mut spans = Vec::new();
-    for w in &widths {
-        spans.push((x, x + w));
-        x += w;
-    }
-    let cur = spans.get(current).copied().unwrap_or_else(|| (rect.left(), rect.left()));
-    let thumb_l = motion::ease(ui.ctx(), id.with("l"), cur.0, motion::MOVE);
-    let thumb_r = motion::ease(ui.ctx(), id.with("r"), cur.1, motion::MOVE);
-    let thumb = Rect::from_min_max(egui::pos2(thumb_l, rect.top() + 3.0), egui::pos2(thumb_r, rect.bottom() - 3.0));
-    gel::surface(ui, thumb, gel::Style::Raised, (3.0, theme::CARD_HI), 1.0);
-    for (i, ((l, r), label)) in spans.iter().zip(labels).enumerate() {
-        let cell = Rect::from_min_max(egui::pos2(*l, rect.top()), egui::pos2(*r, rect.bottom()));
-        let resp = ui.interact(cell, id.with(i), Sense::click());
-        let t = hover_t(ui, resp.id, resp.hovered());
-        let ink = if i == current { theme::TEXT } else { theme::lerp(theme::SUB, theme::TEXT, t) };
-        let g = galley(ui, ty, label, ink, f32::INFINITY);
-        ui.painter().galley(egui::pos2(cell.center().x - g.size().x / 2.0, cell.center().y - g.size().y / 2.0), g, ink);
-        hand(ui, &resp);
-        if resp.clicked() && i != current {
-            clicked = Some(i);
-        }
-    }
-    clicked
-}
-
-/// Un interrupteur 36 × 20 dont le bouton glisse.
-pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(Vec2::new(36.0, 20.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
-    if ui.is_rect_visible(rect) {
-        let k = ui.ctx().animate_bool_with_time(
-            resp.id.with("on"),
-            *on,
-            if motion::enabled() { motion::MOVE } else { 0.0 },
-        );
-        let t = hover_t(ui, resp.id, resp.hovered());
-        let track = theme::lerp(theme::INSET, theme::PRIMARY, k);
-        gel::surface(ui, rect, gel::Style::Inset, (0.0, track), t);
-        // Le curseur est un carré qui glisse
-        let x = rect.left() + 10.0 + 16.0 * k;
-        let knob = Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::splat(14.0));
-        ui.painter().rect_filled(knob, 0.0, theme::lerp(theme::SUB2, Color32::WHITE, k.max(t * 0.5)));
-        if resp.has_focus() {
-            theme::focus_ring(ui.painter(), rect, 14);
-        }
-    }
-    hand(ui, &resp);
-    resp
-}
-
-/// Une ligne de réglage : titre et explication à gauche, contrôle à droite.
-pub fn setting_row(ui: &mut egui::Ui, title: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - 220.0).max(160.0));
-            ui.label(theme::T_SM.strong().rich(title, theme::TEXT));
-            if !hint.is_empty() {
-                ui.label(theme::T_XS.rich(hint, theme::SUB));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-    });
-}
-
-pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, title: &str, hint: &str) -> bool {
-    let mut changed = false;
-    setting_row(ui, title, hint, |ui| changed = switch(ui, on).changed());
-    changed
-}
-
 /// Un champ de texte d'une ligne, à la hauteur des contrôles, avec un anneau quand il a le clavier.
 pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::hover());
     let inner = rect.shrink2(Vec2::new(16.0, 0.0));
     let idx = gel::reserve(ui);
-    let resp = ui.put(
-        inner,
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    let resp = child.add_sized(
+        inner.size(),
         egui::TextEdit::singleline(value)
             .hint_text(theme::T_SM.rich(hint, theme::DISABLED_TEXT))
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(0, 7))
+            .margin(egui::Margin::ZERO)
+            .align(egui::Align2::LEFT_CENTER)
             .font(theme::T_SM.font()),
     );
     let focus = resp.has_focus();
@@ -239,80 +116,4 @@ pub fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32)
         theme::focus_ring(ui.painter(), rect, 16);
     }
     resp
-}
-
-/// Un champ de recherche : loupe à gauche, texte, croix pour effacer.
-pub fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, theme::CONTROL_H), Sense::hover());
-    let inner =
-        Rect::from_min_max(egui::pos2(rect.left() + 36.0, rect.top()), egui::pos2(rect.right() - 32.0, rect.bottom()));
-    let idx = gel::reserve(ui);
-    let resp = ui.put(
-        inner,
-        egui::TextEdit::singleline(value)
-            .hint_text(theme::T_SM.rich(hint, theme::DISABLED_TEXT))
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(0, 7))
-            .font(theme::T_SM.font()),
-    );
-    let focus = resp.has_focus();
-    gel::surface_at(
-        ui,
-        (idx, rect),
-        gel::Style::Inset,
-        (f32::from(theme::R_MD), if focus { theme::lerp(theme::FIELD, theme::PRIMARY, 0.08) } else { theme::FIELD }),
-        0.0,
-    );
-    if focus {
-        theme::focus_ring(ui.painter(), rect, 16);
-    }
-    super::super::icons::paint(
-        ui.painter(),
-        Icon::Search,
-        Rect::from_center_size(egui::pos2(rect.left() + 19.0, rect.center().y), Vec2::splat(14.0)),
-        if focus { theme::PRIMARY } else { theme::SUB },
-    );
-    let mut resp = resp;
-    if !value.is_empty() {
-        let x = Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), Vec2::splat(20.0));
-        let xr = ui.interact(x, resp.id.with("clear"), Sense::click());
-        let t = hover_t(ui, xr.id, xr.hovered());
-        super::super::icons::paint(
-            ui.painter(),
-            Icon::Close,
-            Rect::from_center_size(x.center(), Vec2::splat(10.0)),
-            theme::lerp(theme::SUB, theme::TEXT, t),
-        );
-        hand(ui, &xr);
-        if xr.clicked() {
-            value.clear();
-            resp.mark_changed();
-        }
-    }
-    resp
-}
-
-/// Un choix dans une liste, au style des contrôles.
-pub fn select<T: PartialEq + Clone>(
-    ui: &mut egui::Ui,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
-    current: &mut T,
-    options: &[(T, String)],
-    width: f32,
-) -> bool {
-    let mut changed = false;
-    let label = options.iter().find(|(v, _)| v == current).map_or("", |(_, l)| l.as_str());
-    egui::ComboBox::from_id_salt(id_salt)
-        .width(width)
-        .height(theme::CONTROL_H)
-        .selected_text(theme::T_SM.rich(label, theme::TEXT))
-        .show_ui(ui, |ui| {
-            for (v, l) in options {
-                if ui.selectable_label(v == current, theme::T_SM.rich(l, theme::TEXT)).clicked() && v != current {
-                    *current = v.clone();
-                    changed = true;
-                }
-            }
-        });
-    changed
 }

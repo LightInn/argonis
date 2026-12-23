@@ -20,7 +20,6 @@ pub enum Icon {
     ChevronRight,
     ChevronDown,
     ChevronUp,
-    ChevronUpDown,
     Shield,
     Download,
     Warning,
@@ -126,10 +125,6 @@ pub fn paint(p: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::ChevronRight => pen.line(&[(0.36, 0.2), (0.66, 0.5), (0.36, 0.8)]),
         Icon::ChevronDown => pen.line(&[(0.2, 0.36), (0.5, 0.66), (0.8, 0.36)]),
         Icon::ChevronUp => pen.line(&[(0.2, 0.64), (0.5, 0.34), (0.8, 0.64)]),
-        Icon::ChevronUpDown => {
-            pen.line(&[(0.28, 0.38), (0.5, 0.16), (0.72, 0.38)]);
-            pen.line(&[(0.28, 0.62), (0.5, 0.84), (0.72, 0.62)]);
-        }
         Icon::Plus
         | Icon::Search
         | Icon::Close
@@ -206,7 +201,6 @@ fn paint_more(pen: &Pen<'_>, icon: Icon) {
         | Icon::Check
         | Icon::ChevronRight
         | Icon::ChevronDown
-        | Icon::ChevronUp
-        | Icon::ChevronUpDown => {}
+        | Icon::ChevronUp => {}
     }
 }

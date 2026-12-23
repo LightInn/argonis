@@ -34,13 +34,6 @@ pub const fn f64_of(n: usize) -> f64 {
     n as f64
 }
 
-/// Un entier de 64 bits (millisecondes, octets) en double précision, exact jusqu'à 2^53
-#[must_use]
-#[expect(clippy::cast_precision_loss, reason = "exact jusqu'à 2^53, soit 285 000 ans en millisecondes")]
-pub const fn f64_of_u64(n: u64) -> f64 {
-    n as f64
-}
-
 /// Un flottant en compte ou en index : partie entière, 0 si négatif ou NaN, saturé en haut
 #[must_use]
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "`as` sature : 0 si négatif ou NaN")]
@@ -82,16 +75,17 @@ pub fn u32_of_len(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// Des secondes (depuis 1970) en entier signé, saturé
-#[must_use]
-pub fn i64_of_u64(n: u64) -> i64 {
-    i64::try_from(n).unwrap_or(i64::MAX)
-}
-
 /// Un entier signé en index, 0 si négatif
 #[must_use]
 pub fn usize_of_i64(n: i64) -> usize {
     usize::try_from(n).unwrap_or(0)
+}
+
+/// Des secondes depuis 1970 en double précision, exact jusqu'à 2^53
+#[must_use]
+#[expect(clippy::cast_precision_loss, reason = "exact jusqu'à 2^53")]
+pub const fn f64_of_i64(n: i64) -> f64 {
+    n as f64
 }
 
 #[cfg(test)]

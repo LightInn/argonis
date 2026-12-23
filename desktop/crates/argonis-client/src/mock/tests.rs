@@ -51,7 +51,7 @@ fn pairing_waits_for_approval() {
 #[test]
 fn findings_are_sorted_and_filtered() {
     let srv = MockServer::start("test").unwrap();
-    let (_, mut conn) = approved(&srv);
+    let (_, conn) = approved(&srv);
     let summary = conn.summary().unwrap();
     let everything = FindingFilter { relevance: "all".into(), ..Default::default() };
     let all = conn.findings(&everything).unwrap();
@@ -61,7 +61,7 @@ fn findings_are_sorted_and_filtered() {
     assert!(summary.urgent >= 1 && summary.exploited >= 1);
     let kev = conn.findings(&FindingFilter { kev_only: true, ..Default::default() }).unwrap();
     assert!(!kev.is_empty() && kev.iter().all(|f| f.kev));
-    let dismissed = conn.findings(&FindingFilter { dismissed: true, ..everything.clone() }).unwrap();
+    let dismissed = conn.findings(&FindingFilter { dismissed: true, ..everything }).unwrap();
     assert_eq!(u32::try_from(dismissed.len()).unwrap(), summary.dismissed);
     assert!(dismissed.iter().all(|f| f.status == "false_positive" || f.status == "postponed"));
     assert!(all.iter().all(|f| f.status == "open" || f.status == "in_progress"));
@@ -84,7 +84,7 @@ fn findings_are_sorted_and_filtered() {
 #[test]
 fn plan_and_vuln() {
     let srv = MockServer::start("test").unwrap();
-    let (_, mut conn) = approved(&srv);
+    let (_, conn) = approved(&srv);
     // Le plan : des gestes, urgents d'abord, qui corrigent les failles à correctif publié
     let plan = conn.actions().unwrap();
     assert!(!plan.actions.is_empty() && plan.actions[0].urgent);
@@ -136,7 +136,7 @@ fn plan_and_vuln() {
 #[test]
 fn a_whole_gesture_is_decided_then_reopened() {
     let srv = MockServer::start("test").unwrap();
-    let (_, mut conn) = approved(&srv);
+    let (_, conn) = approved(&srv);
     let plan = conn.actions().unwrap();
     let urgent = plan.actions.iter().find(|a| a.urgent).unwrap().id.clone();
     // Un risque accepté demande sa raison ; un geste ne se déclare pas faux positif
@@ -158,7 +158,7 @@ fn a_whole_gesture_is_decided_then_reopened() {
 #[test]
 fn session_renews_then_revocation_ends_it() {
     let srv = MockServer::start("test").unwrap();
-    let (profile, mut conn) = approved(&srv);
+    let (profile, conn) = approved(&srv);
     // Jeton expiré : nouveau défi automatique.
     srv.expire_sessions();
     assert!(conn.summary().is_ok());
@@ -178,7 +178,7 @@ fn session_renews_then_revocation_ends_it() {
 #[test]
 fn a_folder_device_reads_its_folder_and_is_refused_the_fleet() {
     let srv = MockServer::start("test").unwrap();
-    let (profile, mut conn) = approved(&srv);
+    let (profile, conn) = approved(&srv);
     srv.limit_device(&profile.device_id, "clients");
     let s = conn.summary().unwrap();
     assert_eq!(s.limited_to(), Some("clients"));
@@ -198,10 +198,9 @@ fn a_folder_device_reads_its_folder_and_is_refused_the_fleet() {
 fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     use crate::Selection;
     let srv = MockServer::start("Démo").unwrap();
-    let (_, mut conn) = approved(&srv);
-    let node =
-        |c: &mut Connection| c.intrusion(false).unwrap().nodes.into_iter().find(|n| n.node == "k3s-dev").unwrap();
-    let before = node(&mut conn);
+    let (_, conn) = approved(&srv);
+    let node = |c: &Connection| c.intrusion(false).unwrap().nodes.into_iter().find(|n| n.node == "k3s-dev").unwrap();
+    let before = node(&conn);
     let cron = vec!["cron:/etc/cron.d/backup".to_owned()];
     // Une clé absente de la liste, ou une sélection qui ne laisse rien : refusées, rien n'est validé
     let absent = conn.intrusion_validate_selection(
@@ -217,7 +216,7 @@ fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     let out =
         conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron.clone())).unwrap();
     assert_eq!((out["validated"].as_bool(), out["pending"].as_u64()), (Some(false), Some(1)));
-    let after = node(&mut conn);
+    let after = node(&conn);
     assert_eq!(after.pending_entries.iter().map(|e| &e.key).collect::<Vec<_>>(), vec![&cron[0]]);
     assert!(after.monitored && !after.validated);
     // L'ancienne liste ne vaut plus rien
@@ -227,8 +226,8 @@ fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     // Un serveur d'avant la v0.20 validerait toute la liste : rien ne lui est envoyé
     let old = MockServer::start("Ancien").unwrap();
     old.before_selection();
-    let (_, mut conn) = approved(&old);
-    let before = node(&mut conn);
+    let (_, conn) = approved(&old);
+    let before = node(&conn);
     // Sans machine, l'ancien serveur répondrait 400 lui aussi : la sonde n'est pas envoyée
     let blank = conn.validates_selection(" ");
     assert_eq!(blank.unwrap_err().api_code(), Some(&ApiCode::InvalidRequest));
@@ -240,7 +239,7 @@ fn a_selection_is_validated_only_by_a_server_that_knows_it() {
     assert!(!old.requests().iter().any(|r| r.contains("validate")), "rien n'est parti");
     let refused = conn.intrusion_validate_selection("k3s-dev", &before.pending_digest, &Selection::Except(cron));
     assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
-    assert_eq!(node(&mut conn).pending_entries.len(), before.pending_entries.len(), "rien n'est validé");
+    assert_eq!(node(&conn).pending_entries.len(), before.pending_entries.len(), "rien n'est validé");
 }
 
 #[test]

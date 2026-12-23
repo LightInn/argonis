@@ -1,7 +1,11 @@
 //! Réponses de l'API de lecture. Les champs inconnus sont ignorés et les champs absents
 //! prennent une valeur par défaut, pour que l'application supporte les ajouts du serveur.
 
-use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::marker::PhantomData;
+
+use serde::de::{SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Nom français d'un statut de suivi.
 #[must_use]
@@ -353,6 +357,7 @@ pub struct History {
     /// Disparues depuis le début du suivi
     pub resolved_all_time: u32,
     /// Le journal, le plus récent d'abord
+    #[serde(deserialize_with = "capped")]
     pub events: Vec<HistoryEvent>,
     /// Il reste des événements après cette page
     pub more: bool,
@@ -472,6 +477,8 @@ pub struct HistoryQuery {
     pub target: String,
     /// Pagination
     pub offset: u32,
+    /// Événements par réponse (0 : défaut du serveur)
+    pub limit: u32,
 }
 
 impl HistoryQuery {
@@ -494,6 +501,9 @@ impl HistoryQuery {
         }
         if self.offset > 0 {
             q.push(("offset", self.offset.to_string()));
+        }
+        if self.limit > 0 {
+            q.push(("limit", self.limit.to_string()));
         }
         q
     }
@@ -979,6 +989,7 @@ pub struct ActionLink {
 #[serde(default)]
 pub struct Findings {
     /// Les constats, par priorité décroissante
+    #[serde(deserialize_with = "capped")]
     pub findings: Vec<Finding>,
 }
 
@@ -1005,6 +1016,7 @@ pub struct Vuln {
     /// Liens de l'avis
     pub references: Vec<String>,
     /// Les constats de cette faille
+    #[serde(deserialize_with = "capped")]
     pub findings: Vec<Finding>,
 }
 
@@ -1029,6 +1041,8 @@ pub struct FindingFilter {
     pub relevance: String,
     /// Nombre maximal (0 : défaut du serveur)
     pub limit: u32,
+    /// Constats à sauter, pour la page suivante
+    pub offset: u32,
 }
 
 impl FindingFilter {
@@ -1058,6 +1072,9 @@ impl FindingFilter {
         q.push(("relevance", if self.relevance.is_empty() { "relevant".to_owned() } else { self.relevance.clone() }));
         if self.limit > 0 {
             q.push(("limit", self.limit.to_string()));
+        }
+        if self.offset > 0 {
+            q.push(("offset", self.offset.to_string()));
         }
         q
     }
@@ -1175,9 +1192,45 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// Au-delà, une liste n'est pas celle d'un serveur Argonis : la lire coûterait des gigaoctets,
+/// le plafond des octets ne suffisant pas (un objet vide tient en trois)
+const MAX_ITEMS: usize = 50_000;
+
+fn capped<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    struct Capped<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Capped<T> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(formatter, "une liste d'au plus {MAX_ITEMS} éléments")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(item) = seq.next_element()? {
+                if out.len() == MAX_ITEMS {
+                    return Err(serde::de::Error::invalid_length(MAX_ITEMS + 1, &self));
+                }
+                out.push(item);
+            }
+            Ok(out)
+        }
+    }
+
+    d.deserialize_seq(Capped(PhantomData))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_no_server_would_send_is_refused() {
+        let page = |n: usize| format!("{{\"findings\":[{}]}}", vec!["{}"; n].join(","));
+        assert_eq!(serde_json::from_str::<Findings>(&page(3)).unwrap().findings.len(), 3);
+        assert!(serde_json::from_str::<Findings>(&page(MAX_ITEMS + 1)).is_err());
+    }
 
     #[test]
     fn tolerant_decoding() {

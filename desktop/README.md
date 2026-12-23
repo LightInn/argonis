@@ -1,11 +1,27 @@
 # Argonis Desktop
 
-Application de bureau (Linux et Windows) pour consulter un principal Argonis sans passer
-par le dashboard web : vue d'ensemble par sévérité, machines, applications Coolify, liste
-filtrable des failles et détail de chaque avis.
+Application de bureau (Linux, Windows, macOS) pour consulter et suivre un principal Argonis sans
+passer par le dashboard web. Chaque vue est **un tableau que l'on filtre** : mêmes colonnes,
+mêmes filtres, même panneau de détail partout.
 
-Elle ne lit que des **synthèses**, jamais les inventaires bruts ni les secrets, et ne peut
-rien modifier sur le serveur. Le contrat de l'API est dans [`docs/api.md`](../docs/api.md).
+| Vue | La question à laquelle elle répond | Une ligne = |
+| --- | --- | --- |
+| À faire | Que faire maintenant ? | un geste du plan d'action |
+| Failles | Qu'est-ce qui est vulnérable, et où ? | un constat |
+| Journal | Qu'est-ce qui a changé ? | un évènement |
+| Intrusions | Se passe-t-il quelque chose d'anormal ? | un signal ou un accès à relire |
+| Machines | Tout est-il surveillé ? | une cible |
+| Réglages | Comment se comporte ce poste ? | un réglage ou un serveur appairé |
+
+- Le titre d'une vue est la réponse (« 2 gestes urgents à faire »).
+- Les onglets au-dessus d'un tableau sont des **presets** : un filtre et un tri. Toute combinaison
+  (règles reliées par ET ou OU, groupes imbriqués) s'enregistre comme preset sur ce poste.
+- Les colonnes se trient, se réordonnent, se redimensionnent, se masquent et s'épinglent.
+- Cliquer une ligne ouvre son détail à droite. Chaque action y dit ce qu'elle fera avant le clic.
+
+Elle lit des **synthèses**, jamais les inventaires bruts ni les secrets. Elle n'écrit que le suivi
+(décisions, triage des signaux, validation des accès attendus). Le contrat de l'API est dans
+[`docs/api.md`](../docs/api.md).
 
 ## Installer
 
@@ -21,13 +37,15 @@ action est dans *Réglages → Sur ce poste*. `argonis-desktop --uninstall` le r
 serveurs appairés sont gardés).
 
 Une version publiée **se met à jour toute seule** : elle cherche une version plus récente,
-la télécharge (taille et SHA-256 vérifiés) et propose « Installer et relancer » dans la barre
-d'état. Elle se coupe dans *Réglages*. Les compilations locales (`-dev`) ne cherchent rien.
+la télécharge (HTTPS, taille et SHA-256 vérifiés, signature vérifiée quand la release est signée)
+et propose « Installer et relancer » dans un bandeau. Elle se coupe dans *Réglages*. Les compilations locales (`-dev`) ne cherchent rien.
 
 Pour essayer sans serveur : `argonis-desktop --demo` démarre un faux principal local avec
 des données d'exemple (identifiants `DEMO-…` fictifs) et confirme l'appairage tout seul.
 
-Raccourcis : `Ctrl+K` palette de commandes, `1` `2` `3` pages du serveur, `4` projets, `Ctrl+R` ou `F5` actualiser.
+Raccourcis : `Ctrl+K` chercher ou agir, `/` chercher dans le tableau, `1` à `6` les vues,
+`↑` `↓` parcourir, `Entrée` ouvrir, `Espace` sélectionner, `Échap` fermer, `Ctrl+R` ou `F5`
+actualiser. (`Cmd` au lieu de `Ctrl` sous macOS.)
 
 ## Développer
 
@@ -38,10 +56,11 @@ cargo clippy --all-targets -- -D warnings
 ARGONIS_PAGE=findings cargo run -p argonis-desktop -- --screenshot /tmp/failles.png
 ```
 
-Structure : `src/app/` (état, travaux de fond, barre du haut et palette, une page par fichier),
-`src/ui/` (le thème Atlas : jetons, metasquares, paysage, composants ; voir
-[docs/theme-atlas.md](docs/theme-atlas.md)), `src/platform/` (mises à jour, installation),
-`src/common/` (réglages, version, dates, QR). Publier : [docs/RELEASING.md](docs/RELEASING.md).
+Structure, dans `src/` : `table/` (moteur de filtres, de tri et de dispositions, sans interface),
+`views/` (chaque vue décrite comme un tableau), `ui/` (grille, filtres, panneau, bouton flottant,
+trame), `app/` (état, travaux de fond, cadre), `platform/` (mises à jour, installation),
+`common/` (réglages, version, dates, textes, QR). Thème : [docs/theme-atlas.md](docs/theme-atlas.md).
+Publier : [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Appairer un serveur
 
@@ -85,7 +104,10 @@ courbe de l'historique et réglages complets se demandent (`targets`, `days`, `s
 | Identité du serveur | certificat auto-signé épinglé par son empreinte SHA-256, reçue dans le QR code |
 | Appairage | code à usage unique (10 min) + comparaison humaine d'un code à 6 chiffres ; l'application vérifie elle-même le code renvoyé par le serveur |
 | Session | défi chiffré pour la clé de l'appareil, réponse = clair déchiffré, jeton de 15 min renouvelé automatiquement |
-| Textes externes | résumés et détails des avis affichés en texte brut ; seuls les liens `https://` sont cliquables |
+| Réponses | taille plafonnée (API : 32 Mo ; flux de mise à jour : 8 Mo) |
+| Textes externes | affichés en texte brut, sans caractères de contrôle ni marques d'écriture bidirectionnelle ; une commande douteuse ne se copie pas ; seuls les liens `https://` s'ouvrent |
+| Notifications | le texte du serveur n'est jamais lu comme une option ni comme du balisage |
+| Mises à jour | HTTPS imposé, taille et SHA-256 ; signature Ed25519 du flux quand l'application est compilée avec la clé publique (voir [docs/RELEASING.md](docs/RELEASING.md)) |
 
 La clé privée est stockée dans `profiles.json`, dans le dossier de configuration de
 l'utilisateur (`~/.config/argonis-desktop/` sous Linux, droits 0600 ;
@@ -98,9 +120,8 @@ l'utilisateur (`~/.config/argonis-desktop/` sous Linux, droits 0600 ;
   de sécurité (Tauri l'aurait fait).
 - **Linux et Windows avec le même code**, rendu OpenGL, X11 et Wayland chargés à
   l'exécution : rien à installer côté système pour compiler en CI.
-- **Mode immédiat** : l'interface est une fonction de l'état, idéal pour un tableau de bord
-  en lecture qui se rafraîchit ; tableaux triés, filtres et panneaux redimensionnables
-  fournis par `egui_extras`.
+- **Mode immédiat** : l'interface est une fonction de l'état ; la grille ne dessine que les
+  lignes visibles et rien n'est redessiné au repos.
 - Écarté : **Iced** (API encore mouvante, plus de code pour les tableaux), **Slint**
   (langage de balisage en plus, licence à surveiller), **Tauri** (webview, donc
   « interface web » déguisée).
@@ -124,6 +145,7 @@ cargo run -p argonis-client --example pair -- 'argonis://pair?…'   # essai con
 ## Limites actuelles
 
 - Pas encore de lecture du QR par webcam : passer par une capture d'écran ou le lien.
-- La clé est protégée par les droits du fichier, pas encore par le trousseau du système
-  (Secret Service, Windows Credential Manager).
-- Pas d'installateur (MSI, AppImage) ni de mise à jour automatique.
+- La clé de l'appareil est protégée par les droits du fichier (0600), pas encore par le trousseau
+  du système : un programme lancé sous votre compte peut la lire.
+- Sous Windows, le fichier hérite des droits du dossier de l'utilisateur.
+- Pas d'installateur MSI ni d'AppImage.

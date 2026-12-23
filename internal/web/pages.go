@@ -664,31 +664,41 @@ func (s *Server) settingsPanelGet(w http.ResponseWriter, r *http.Request) {
 type veilleData struct {
 	Tab, Version string
 	Feeds        map[string]store.Feed
-	Matched      []store.Announcement // pré-annonces qui citent l'inventaire
-	Latest       []store.Announcement // dernières entrées des flux
-	NoCVE        []store.Finding      // avis sans CVE (GitHub, éditeurs) touchant l'inventaire
-	Now          time.Time
+	Matched      int // annonces des flux qui citent l'inventaire
+	Total        int // lignes sans aucun filtre
+	Rows         []*veilleRow
+	List         gridView
 }
+
+// Bornes de la page Veille : les plus récentes d'abord.
+const (
+	veilleMatched = 50
+	veilleLatest  = 200
+	veilleAdvice  = 200
+)
 
 // veille montre ce qui est annoncé avant d'être une faille complète : pré-annonces des
 // flux RSS / Atom et avis sans numéro CVE.
 func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
+	canonicalURL(w, r, veilleParams, veilleSchema(nil).Parse, nil)
 	key := s.pageKey(r)
 	if s.serveCached(w, r, key) {
 		return
 	}
 	ctx := r.Context()
-	d := veilleData{Tab: pageVeille, Version: s.Version, Now: time.Now()}
+	d := veilleData{Tab: pageVeille, Version: s.Version}
 	var err error
 	if d.Feeds, err = s.Store.Feeds(ctx); err != nil {
 		s.fail(w, err)
 		return
 	}
-	if d.Matched, err = s.Store.Announcements(ctx, true, 50); err != nil {
+	matched, err := s.Store.Announcements(ctx, true, veilleMatched)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if d.Latest, err = s.Store.Announcements(ctx, false, 30); err != nil {
+	latest, err := s.Store.Announcements(ctx, false, veilleLatest)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -697,11 +707,15 @@ func (s *Server) veille(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	var advice []*store.Finding
 	for _, f := range fs {
-		if len(f.CVEs) == 0 && len(d.NoCVE) < 50 {
-			d.NoCVE = append(d.NoCVE, *f)
+		if len(f.CVEs) == 0 && len(advice) < veilleAdvice {
+			advice = append(advice, f)
 		}
 	}
+	rows := veilleRows(matched, latest, advice)
+	d.Matched, d.Total = len(matched), len(rows)
+	d.List, d.Rows = veilleList(listQuery(ctx, r.URL.Query(), veilleParams), rows)
 	s.renderCached(w, r, key, pageVeille, "layout", d)
 }
 

@@ -113,7 +113,7 @@
 <h2>Destinations</h2>
 {{range .Fields}}{{if eq .Key "alerts.webhooks"}}
 {{if .Hosts}}<ul class="hooks">
-{{range .Hosts}}<li><b>{{.Kind}}</b> <code>{{.Host}}</code>{{with .Folder}} <span class="muted small">dossier {{folderLabel .}}</span>{{end}}
+{{range .Hosts}}<li><span><b>{{.Kind}}</b> <code>{{.Host}}</code>{{with .Folder}} <span class="muted small">dossier {{folderLabel .}}</span>{{end}}</span>
   {{if .Managed}}<span class="muted small">fixée par le serveur (ARGONIS_WEBHOOKS)</span>
   {{else}}<form class="inline" hx-post="/parametres/destinations/drop" hx-target="#settings-panel" hx-swap="outerHTML" hx-confirm="Retirer cette destination ?"><input type="hidden" name="index" value="{{.Index}}"><button class="btn secondary btn-small">Retirer</button></form>{{end}}</li>{{end}}
 </ul>{{else}}<p class="empty">Aucune destination : Argonis n'envoie aucune alerte.</p>{{end}}

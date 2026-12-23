@@ -38,7 +38,7 @@ func TestKubeWorkloadOnScreen(t *testing.T) {
 	if n := strings.Count(body, `%2Fcontainer:boutique%2Fweb`); n != 2 { // le lien du nom et celui de ses gestes (les nœuds ont aussi leur ligne dans la vue de flotte)
 		t.Errorf("une seule ligne attendue pour les trois réplicas, %d liens:\n%s", n, body)
 	}
-	for _, want := range []string{"prod-eu / boutique", "sur 3 nœuds", `title="k3s-a, k3s-b, k3s-c"`, "1 cible sur"} {
+	for _, want := range []string{"prod-eu / boutique", `title="k3s-a, k3s-b, k3s-c">3 nœuds`, "1 cible sur"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Projets : %q absent", want)
 		}

@@ -581,13 +581,17 @@
 {{/* Services installés sur une machine (cible hôte) : bloc autonome de la fiche machine. */}}
 {{define "host-services"}}{{if .List}}{{$s := .Summary}}
 <div class="board">
-  <section class="card" aria-labelledby="tsvc-t">
+  <section class="card flush" aria-labelledby="tsvc-t">
     <header class="card-head"><h2 id="tsvc-t">Services de la machine</h2><span class="cap">{{$s.Running}} sur {{$s.Total}} {{plural $s.Running "tourne" "tournent"}}{{with $s.InternetLabel}} · <span class="exposed">{{.}}</span>{{end}}{{with $s.ToCheckLabel}} · {{.}}{{end}}{{if $s.Ended}} · <span class="err-text">{{$s.Ended}} en fin de support</span>{{end}}{{if $s.Behind}} · {{$s.Behind}} en retard{{end}}{{if $s.Risky}} · <span class="err-text">{{$s.Risky}} mal {{plural $s.Risky "réglé" "réglés"}}</span>{{end}}</span></header>
-    <dl class="facts">
-      {{range .List}}<dt>{{.Label}}{{if .Version}} {{.Version}}{{end}}</dt>
-      <dd>{{if .Running}}tourne{{else if eq .State "stopped"}}installé, arrêté{{else}}état inconnu{{end}}{{if not .Version}} · version inconnue{{if .Exe}} ({{.Exe}}){{end}}{{else if eq .VersionFrom "path"}} · <span class="muted">hors paquets, version lue dans le chemin</span>{{else if eq .VersionFrom "binary"}} · <span class="muted">hors paquets, version lue dans le binaire</span>{{end}}{{if eq .Reach "internet"}} · <span class="exposed">{{.ReachLabel}}</span>{{else}}{{with .ReachLabel}} · {{.}}{{end}}{{end}}{{if .Ended}} · <span class="err-text">branche {{.Branch}} {{.EndNote}}</span>{{else if .Behind}} · {{.Latest}} publiée{{end}}{{if .Vendor}} · <span class="muted">dépôt de l'éditeur</span>{{end}}{{if .Vulns}} · {{if .Urgent}}<span class="err-text">{{.Vulns}} {{plural .Vulns "faille" "failles"}}, dont {{.Urgent}} {{plural .Urgent "urgente" "urgentes"}}</span>{{else}}{{.Vulns}} {{plural .Vulns "faille" "failles"}}{{end}}{{end}}{{range .Risks}} · <span class="err-text">{{.Label}}</span> <span class="muted">({{.Where}})</span>{{end}}</dd>
-      {{end}}
-    </dl>
+    <table class="stack services"><thead><tr><th>Service</th><th>État</th><th>Écoute</th><th>Failles</th><th>À savoir</th></tr></thead><tbody>
+      {{range .List}}<tr>
+        <td><b>{{.Label}}{{if .Version}} {{.Version}}{{end}}</b>{{if not .Version}} <span class="muted">version inconnue{{if .Exe}} ({{.Exe}}){{end}}</span>{{end}}{{if and .Version (eq .VersionFrom "path")}}<div class="muted small">hors paquets, version lue dans le chemin</div>{{else if and .Version (eq .VersionFrom "binary")}}<div class="muted small">hors paquets, version lue dans le binaire</div>{{end}}{{if .Vendor}}<div class="muted small">dépôt de l'éditeur</div>{{end}}</td>
+        <td data-label="État">{{if .Running}}tourne{{else if eq .State "stopped"}}<span class="muted">installé, arrêté</span>{{else}}<span class="muted">état inconnu</span>{{end}}</td>
+        <td data-label="Écoute">{{if eq .Reach "internet"}}<span class="exposed">{{.ReachLabel}}</span>{{else}}{{with .ReachLabel}}{{.}}{{else}}<span class="muted">–</span>{{end}}{{end}}</td>
+        <td data-label="Failles">{{if .Urgent}}<span class="err-text">{{.Vulns}} {{plural .Vulns "faille" "failles"}}, dont {{.Urgent}} {{plural .Urgent "urgente" "urgentes"}}</span>{{else if .Vulns}}{{.Vulns}} {{plural .Vulns "faille" "failles"}}{{else}}<span class="muted">0</span>{{end}}</td>
+        <td data-label="À savoir">{{if .Ended}}<div class="err-text">branche {{.Branch}} {{.EndNote}}</div>{{else if .Behind}}<div>{{.Latest}} publiée</div>{{end}}{{range .Risks}}<div><span class="err-text">{{.Label}}</span> <span class="muted">({{.Where}})</span></div>{{end}}{{if not (or .Ended .Behind .Risks)}}<span class="muted">–</span>{{end}}</td>
+      </tr>{{end}}
+    </tbody></table>
   </section>
 </div>
 {{end}}{{end}}

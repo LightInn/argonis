@@ -22,6 +22,15 @@ reste la réponse, et la filtrer la met à jour.
   largeurs, vues enregistrées (`localStorage`, par page). Sans ce fichier, les listes restent des
   liens et des formulaires ordinaires.
 
+## Mêmes lignes partout
+
+- **Veille** réunit annonces des flux et avis sans numéro CVE dans un seul tableau
+  (`list_veille.go`), ce qui touche l'inventaire en premier.
+- « Groupes et machines », le journal, les services d'une fiche et les tables de Réglages ne se
+  filtrent pas par colonne, mais partagent les mesures des tableaux : en-tête de 40 px, lignes de
+  52 px, bord rouge pour ce qui est urgent. Sur téléphone, l'en-tête disparaît et chaque ligne se
+  replie.
+
 ## Ressenti
 
 - Au refiltrage, les anciennes lignes restent ; passé 300 ms elles pâlissent. Des barres de
@@ -41,5 +50,7 @@ reste la réponse, et la filtrer la met à jour.
 
 ## Laissé de côté
 
-Aperçu, Veille et Réglages ne sont pas des listes et gardent leur forme. Pas de préchargement au
-survol : les pages sont revalidées à chaque fois (`ETag`), le gain serait mince.
+L'Aperçu et les formulaires de Réglages ne sont pas des listes et gardent leur forme ; leurs
+tableaux (machines, appareils, accès, services d'une fiche) prennent les mêmes lignes et en-têtes,
+sans filtre ni tri. Pas de préchargement au survol : les pages sont revalidées à chaque fois
+(`ETag`), le gain serait mince.

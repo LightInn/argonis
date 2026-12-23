@@ -166,6 +166,12 @@
       add("depot", "depot", text(".c-depot"));
       return out;
     }
+    if (row.classList.contains("v-row")) {
+      add("nature", "nature", row.getAttribute("data-nature"), text(".c-nature"));
+      add("paquet", "paquet", text(".c-paquet code"));
+      add("source", "source", text(".c-source"));
+      return out;
+    }
     if (row.classList.contains("tg-row")) {
       add("cible", "cible", text(".c-cible b"));
       add("projet", "projet", text(".c-projet"));
@@ -201,7 +207,7 @@
     if (fix) add("correctif", "correctif", fix.charAt(0) === "→" ? "oui" : "non", fix.charAt(0) === "→" ? "avec correctif" : "sans correctif");
     return out;
   }
-  var titles = { composant: "le composant", type: "le type de montée", depot: "le dépôt", nature: "la nature", genre: "le genre", faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
+  var titles = { composant: "le composant", type: "le type de montée", depot: "le dépôt", source: "la source", nature: "la nature", genre: "le genre", faille: "la faille", paquet: "le paquet", ou: "la cible", cible: "la cible", projet: "le projet", machine: "la machine", gravite: "la gravité", priorite: "la priorité", correctif: "le correctif" };
   function context(row, column, x, y) {
     closeContext();
     // Seuls les champs que cette liste sait filtrer : ceux de « + Filtre », texte ou choix.
@@ -211,7 +217,7 @@
       if (first === "est" || first === "contient") ops[i.value] = first;
     });
     Object.keys(all).forEach(function (k) { all[k].op = ops[all[k].field]; });
-    var keys = (all[column] ? [column] : ["genre", "paquet", "nature", "machine", "gravite", "cible", "projet"]).filter(function (k) { return all[k] && all[k].op; });
+    var keys = (all[column] ? [column] : ["genre", "paquet", "nature", "source", "machine", "gravite", "cible", "projet"]).filter(function (k) { return all[k] && all[k].op; });
     var box = el("div", { "class": "dg-ctx", role: "menu", "aria-label": "Actions sur la ligne" });
     boost(box);
     keys.forEach(function (k) {
@@ -220,7 +226,7 @@
       box.appendChild(el("a", { role: "menuitem", href: address(f.field, "sauf", f.value) }, "Masquer " + titles[k] + " « " + f.label + " »"));
     });
     if (keys.length) box.appendChild(el("hr"));
-    var link = row.matches("a") ? row : $(".c-faille a, .f-what a", row);
+    var link = row.matches("a") ? row : $(".c-faille a, .f-what a, .c-annonce a", row);
     if (link) box.appendChild(el("a", { role: "menuitem", href: link.getAttribute("href"), target: "_blank", rel: "noopener", "hx-boost": "false" }, "Ouvrir dans un nouvel onglet"));
     var copy = all[column] || all.faille || all.cible;
     if (copy && navigator.clipboard) {

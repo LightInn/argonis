@@ -43,7 +43,7 @@ func TestHostServicesBlock(t *testing.T) {
 	for _, want := range []string{
 		"Services de la machine", "PostgreSQL 15.4", "écoute en public : 5432", "MongoDB 5.0.20", "installé, arrêté", "branche 5.0 plus maintenue", "Migrer MongoDB 5.0",
 		"3 sur 4 tournent", "2 ouverts sur Internet", "1 en fin de support",
-		"Redis</dt>", "version inconnue (/usr/local/bin/redis-server)", "hors paquets, version lue dans le binaire",
+		"Redis</b>", "version inconnue (/usr/local/bin/redis-server)", "hors paquets, version lue dans le binaire",
 		"sans mot de passe</span> <span class=\"muted\">(/etc/redis/redis.conf, ligne 4)", "1 mal réglé", "Protéger Redis sur db1 (sans mot de passe)",
 	} {
 		if !strings.Contains(body, want) {

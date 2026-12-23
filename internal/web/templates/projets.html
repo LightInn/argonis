@@ -11,7 +11,7 @@
 {{if .Flat}}{{template "listbar" .List}}{{end}}
 {{if .Flat}}<p class="dg-count">{{.Total}} {{plural .Total "cible" "cibles"}}</p>
 <div class="tgrid">
-  <div class="tg-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .List.Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>
+  {{template "gridhead" .List}}
   {{template "targetrows" .}}
 </div>
 {{if not .Rows}}<div class="dg-empty"><p class="empty">Aucune cible ne correspond.</p><p><a class="btn secondary" href="/projets">Effacer les filtres</a></p></div>{{end}}
@@ -24,6 +24,7 @@
     <div class="cmd-wrap"><pre class="cmd" id="join-cmd"><code>{{.}}</code></pre><button type="button" class="btn secondary copy" data-copy="#join-cmd">Copier</button></div>
   </details>{{end}}
   <ul class="fleet-rows">
+  <li class="tg-head" aria-hidden="true"><span>Machine</span><span>Vue</span><span>Gestes</span><span>Intrusion</span></li>
   {{range .}}{{template "fleetrow" .}}{{end}}
   </ul>
   {{with $.MoreMachines}}<details class="fleet-more">
@@ -35,6 +36,8 @@
 </section>{{end}}
 
 {{if .Names}}<datalist id="dossiers">{{range .Names}}<option value="{{.}}">{{end}}</datalist>{{end}}
+{{if .Groups}}<div class="tgroups">
+<div class="tg-head" aria-hidden="true"><span>Groupe et cibles</span><span>Gestes</span><span>Où</span><span>Failles</span></div>{{end}}
 {{if .Folders}}{{range .Folders}}
 <details class="pfolder{{if .Urgent}} urgent{{end}}" id="d-{{anchor .Name}}"{{if .Urgent}} open{{end}}>
   <summary>
@@ -47,6 +50,7 @@
 </details>
 {{end}}{{else}}{{range .Groups}}{{template "pgroup" .}}
 {{else}}<p class="empty">Aucune cible : lancez la première analyse depuis l'<a href="/">Aperçu</a>.</p>{{end}}{{end}}
+{{if .Groups}}</div>{{end}}
 {{with .Suggested}}<details class="pg-suggest"{{if not $.Names}} open{{end}}>
   <summary>Rangements proposés <span class="muted small">d'après ce qu'Argonis voit, à accepter d'un clic</span></summary>
   <ul class="suggest-list">
@@ -98,12 +102,13 @@
 {{define "pgroup-body"}}<ul class="pg-targets">
   {{$by := .ByID}}{{range .Targets}}{{$n := index $by .ID}}<li>
     <span class="pt-name"><a href="/targets/{{pathEsc .ID}}">{{if .CoolifyName}}{{.CoolifyName}}{{else}}{{.Name}}{{end}}</a>
-      <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{with nodeOf .Kind .Deploy}}, <span title="cluster Kubernetes">nœud de {{.}}</span>{{end}}{{end}}{{with pod .Deploy}} · <span title="cluster / espace de noms">{{if .Cluster}}{{.Cluster}} / {{end}}{{.Namespace}}</span>{{end}}{{if .Nodes}} · <span title="{{join .Nodes ", "}}">sur {{len .Nodes}} nœuds</span>{{else if ne .Node .Name}} · {{.Node}}{{end}}</span>
+      <span class="muted small">{{if .Image}}<code>{{.Image}}</code>{{else}}hôte{{with nodeOf .Kind .Deploy}}, <span title="cluster Kubernetes">nœud de {{.}}</span>{{end}}{{end}}{{with pod .Deploy}} · <span title="cluster / espace de noms">{{if .Cluster}}{{.Cluster}} / {{end}}{{.Namespace}}</span>{{end}}</span>
       {{if .ExposureUnsure}}<span class="muted small" title="{{with .PublicPorts}}Ports publiés : {{join . ", "}} ; {{end}}aucune adresse publique lue : à vérifier">exposée ?</span>{{else if .Exposed}}<span class="exposed small" title="Ports publiés : {{join .PublicPorts ", "}}">exposée</span>{{else if .PublicPorts}}<span class="muted small" title="Ports publiés : {{join .PublicPorts ", "}}{{with exposureLabel .Exposure}} ; exposition {{.}}{{end}}">ports publiés</span>{{end}}
       {{if eq .Origin "used"}}<span class="muted small" title="Ses failles ne se corrigent que par une nouvelle version de l'éditeur">telle quelle</span>{{end}}
       {{if .SourceError}}<span class="err-text small" title="{{.SourceError}}">inventaire en échec</span>{{end}}
       {{range .Labels}}<a class="tag" href="?etiquette={{urlquery .}}" title="Ne voir que les cibles {{.}}">{{.}}</a>{{end}}</span>
     <span class="pt-gestes small">{{if $n}}<a href="/targets/{{pathEsc .ID}}#actions">{{$n}} {{plural $n "geste" "gestes"}}</a>{{end}}</span>
+    <span class="pt-where small muted"{{if .Nodes}} title="{{join .Nodes ", "}}">{{len .Nodes}} nœuds{{else}}>{{.Node}}{{end}}</span>
     <span class="pt-pills small muted">{{if .Relevant.Total}}{{.Relevant.Total}} {{plural .Relevant.Total "faille" "failles"}}{{else}}aucune faille{{end}}{{if .Noise}} <span title="Probablement non atteignables ou non utilisées">(+{{.Noise}} masquées)</span>{{end}}</span>
   </li>{{end}}
   </ul>

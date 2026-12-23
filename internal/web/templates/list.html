@@ -39,3 +39,6 @@
 </form>{{end}}
 
 {{define "listhead"}}<div class="frow-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-select-oob="#hero-title,#export-menu" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}
+
+{{/* gridhead : le même en-tête triable, pour les tableaux à lignes simples (.tgrid). */}}
+{{define "gridhead"}}<div class="tg-head" hx-boost="true" hx-target="#grid" hx-select="#grid" hx-indicator="#grid" hx-swap="outerHTML show:none">{{range .Heads}}{{if .Href}}<a class="{{.Class}}{{if .Dir}} on{{end}}" href="{{.Href}}" data-col="{{.Key}}">{{.Label}}{{if eq .Dir 1}} <span aria-label="croissant">↑</span>{{else if eq .Dir -1}} <span aria-label="décroissant">↓</span>{{end}}</a>{{else}}<span class="{{.Class}}" data-col="{{.Key}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}

@@ -3,10 +3,12 @@ package inventory
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/json"
 	"io"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -101,5 +103,18 @@ func TestImageScripts(t *testing.T) {
 	}
 	if got := ImageScripts(p, "/srv"); got != nil {
 		t.Errorf("autre dossier : %v", got)
+	}
+}
+
+// Le masque passe avant la coupe : une adresse à cheval sur la limite ne laisse pas un bout de mot de passe.
+func TestScriptsMaskedBeforeCut(t *testing.T) {
+	line := "node " + strings.Repeat("x", 470) + " --db postgres://app:valeur-secrete@db/app"
+	b, err := json.Marshal(map[string]any{"scripts": map[string]string{"start": line}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := scriptsOf(b)["start"]
+	if len(got) != 500 || strings.Contains(got, "valeur") || !strings.Contains(got, "postgres://***") {
+		t.Errorf("script : %d caractères, fin %q", len(got), got[max(0, len(got)-40):])
 	}
 }

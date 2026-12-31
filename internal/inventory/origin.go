@@ -10,6 +10,8 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/LightInn/argonis/internal/relevance"
 )
 
 // Étiquettes OCI qui disent d'où une image est construite (spécification des annotations OCI,
@@ -114,7 +116,8 @@ func fileInLayer(l v1.Layer, want string) (b []byte, found bool, err error) {
 	}
 }
 
-// scriptsOf : les scripts d'un package.json, bornés.
+// scriptsOf : les scripts d'un package.json, bornés et sans leurs secrets. Le masque passe avant la
+// coupe : une adresse coupée avant son « @ » ne serait plus reconnue.
 func scriptsOf(b []byte) map[string]string {
 	var m struct {
 		Scripts map[string]string `json:"scripts"`
@@ -127,6 +130,7 @@ func scriptsOf(b []byte) map[string]string {
 		if len(out) == maxScripts {
 			break
 		}
+		v = relevance.MaskText(v)
 		if len(v) > 500 {
 			v = v[:500]
 		}

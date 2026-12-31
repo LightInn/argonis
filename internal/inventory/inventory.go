@@ -35,7 +35,7 @@ type Package struct {
 
 	// Faits observés, pour l'analyse de pertinence (internal/relevance).
 	DevOnly  bool     // tous les groupes de dépendances du lockfile sont de développement
-	LayerCmd string   // commande de la couche d'image qui a installé le paquet
+	LayerCmd string   // commande de la couche d'image qui a installé le paquet (relevance.LayerCommand)
 	Reach    bool     // Go : les packages liés dans le binaire ont été analysés
 	Linked   []string // Go : import paths de ce module liés dans le binaire
 	Dep      string   // dépendance d'application : direct, indirect, system ("" : inconnu), voir directdeps.go
@@ -166,6 +166,7 @@ func fromPackages(found []*extractor.Package, open opener) []Package {
 func Normalize(in []*extractor.Package) []Package {
 	type key struct{ eco, name, version, purl, location string }
 	seen := map[key]bool{}
+	layerCmds := layerCommands{}
 	var out []Package
 	for _, p := range in {
 		if osvutil.IsLocal(p) {
@@ -191,7 +192,7 @@ func Normalize(in []*extractor.Package) []Package {
 		pkg.Version = report.SourceVersion(pkg.Version, pkg.PURL)
 		pkg.DevOnly = devOnly(p.Metadata)
 		if p.LayerMetadata != nil {
-			pkg.LayerCmd = clipCmd(p.LayerMetadata.Command)
+			pkg.LayerCmd = layerCmds.of(p.LayerMetadata.Command)
 		}
 		k := key{pkg.Ecosystem, pkg.Name, pkg.Version, pkg.PURL, pkg.Location}
 		if seen[k] {
@@ -204,6 +205,19 @@ func Normalize(in []*extractor.Package) []Package {
 		return strings.Compare(a.Ecosystem+"\x00"+a.Name+"\x00"+a.Version, b.Ecosystem+"\x00"+b.Name+"\x00"+b.Version)
 	})
 	return out
+}
+
+// layerCommands garde ce qui sert de chaque commande de couche (relevance.LayerCommand) : une
+// couche apporte souvent des centaines de paquets.
+type layerCommands map[string]string
+
+func (l layerCommands) of(raw string) string {
+	cmd, ok := l[raw]
+	if !ok {
+		cmd = relevance.LayerCommand(raw)
+		l[raw] = cmd
+	}
+	return cmd
 }
 
 // slogAdapter envoie les journaux très bavards de SCALIBR au niveau debug.
@@ -237,14 +251,6 @@ func devOnly(m any) bool {
 		}
 	}
 	return true
-}
-
-func clipCmd(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 400 {
-		return s[:400]
-	}
-	return s
 }
 
 // Littéraux du paquet, nommés une fois.

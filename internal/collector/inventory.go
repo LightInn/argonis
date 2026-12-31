@@ -249,7 +249,8 @@ func (iv *Inventorier) machine() (machineFiles, bool) {
 	return machineFiles{root: filepath.Join(p, "root"), proc: filepath.Dir(p), init: filepath.Base(p)}, true
 }
 
-// containers décrit les conteneurs et rend leurs images distinctes (une par condensat).
+// containers décrit les conteneurs et rend leurs images distinctes (une par condensat). Les secrets
+// de leur commande ne quittent pas la machine.
 func (iv *Inventorier) containers(r *report.Report, containers []docker.Container) (byImage map[string]docker.Container, ids []string) {
 	byImage = map[string]docker.Container{}
 	for _, c := range containers {
@@ -258,7 +259,7 @@ func (iv *Inventorier) containers(r *report.Report, containers []docker.Containe
 			Name: c.Name, Image: c.Image, ImageID: c.ImageID, ImageDigest: c.Digest, TagMoved: c.TagMoved, State: c.State, Labels: coolifyLabels(c.Labels), PublicPorts: c.PublicPorts, Addresses: c.Addresses,
 			Own: c.Own || c.Built || matchesAny(iv.OwnImages, c.Image) || PrivateImage(c.Image), Built: c.Built, Project: project, Platform: platform,
 			Deploy:  bundled(DeployOf(c.Labels), c.Labels),
-			Command: c.Command, Args: c.Args, RepoTags: c.RepoTags,
+			Command: relevance.MaskArgs(c.Command), Args: relevance.MaskArgs(c.Args), RepoTags: c.RepoTags,
 		})
 		if _, ok := byImage[c.ImageID]; !ok && c.ImageID != "" {
 			byImage[c.ImageID] = c
@@ -313,7 +314,7 @@ func readImageOrigin(tar string, c docker.Container) imageOrigin {
 	if len(cfg.Entrypoint)+len(cfg.Cmd) == 0 && cfg.WorkDir == "" {
 		return o
 	}
-	o.start = &report.ImageStart{Entrypoint: cfg.Entrypoint, Cmd: cfg.Cmd, WorkDir: cfg.WorkDir}
+	o.start = &report.ImageStart{Entrypoint: relevance.MaskArgs(cfg.Entrypoint), Cmd: relevance.MaskArgs(cfg.Cmd), WorkDir: cfg.WorkDir}
 	if relevance.UsesScripts(cfg.Entrypoint, cfg.Cmd, c.Command, c.Args) {
 		o.start.Scripts = inventory.ImageScripts(tar, cfg.WorkDir)
 	}

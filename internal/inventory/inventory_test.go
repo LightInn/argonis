@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/osv-scalibr/extractor"
 )
 
 const osRelease = "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nVERSION_CODENAME=bookworm\nID=debian\n"
@@ -125,5 +126,23 @@ func TestScanImageTarball(t *testing.T) {
 	}
 	if !has(pkgs, "Debian:12", "openssl", "3.0.11-1~deb12u2") || !has(pkgs, "npm", "lodash", "4.17.15") {
 		t.Fatalf("paquets inattendus: %+v", pkgs)
+	}
+}
+
+// Les ARG du Dockerfile, que Docker recopie devant chaque RUN, ne suivent pas le paquet.
+func TestNormalizeDropsBuildArgs(t *testing.T) {
+	layer := func(cmd string) *extractor.LayerMetadata { return &extractor.LayerMetadata{Command: cmd} }
+	got := Normalize([]*extractor.Package{
+		{Name: "a", Version: "1", PURLType: "npm", LayerMetadata: layer("RUN |1 JETON=valeur-secrete /bin/sh -c apt-get install -y perl # buildkit")},
+		{Name: "b", Version: "1", PURLType: "npm", LayerMetadata: layer("RUN |1 JETON=valeur-secrete /bin/sh -c npm ci # buildkit")},
+	})
+	want := map[string]string{"a": "/bin/sh -c apt-get install -y perl # buildkit", "b": ""}
+	if len(got) != len(want) {
+		t.Fatalf("%d paquets, attendu %d", len(got), len(want))
+	}
+	for _, p := range got {
+		if p.LayerCmd != want[p.Name] {
+			t.Errorf("%s : %q, attendu %q", p.Name, p.LayerCmd, want[p.Name])
+		}
 	}
 }

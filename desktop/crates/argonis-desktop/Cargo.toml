@@ -27,7 +27,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 # racines de confiance du système. Le client Argonis, lui, épingle son certificat.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
 rfd = "0.18.0"
-rqrr = { version = "0.11.0", default-features = false }
+rqrr = { version = "0.12.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 # Une mise à jour n'est installée que si son SHA-256 est celui que sa version annonce, et son
